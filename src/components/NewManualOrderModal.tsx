@@ -182,6 +182,8 @@ export const NewManualOrderModal: React.FC<Props> = ({ onClose, initialCustomer,
         deliveryPostalCode: postalCode.trim(),
         deliveryLocality: locality.trim(),
         notes: notes.trim(),
+        clientPhone: clientPhone.trim(),
+        orderOrigin: 'pos_operator',
         creditDueDate: paymentMethod === 'fiado' ? creditDueDate : null,
         creditStatus: paymentMethod === 'fiado' ? (autoApproveCredit ? 'approved' : 'pending_approval') : 'none',
       });

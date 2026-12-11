@@ -952,23 +952,24 @@ export function subscribeOrders(
   currentUser: AppUser,
   onChange: (orders: MarmitaOrder[]) => void
 ): () => void {
-  const isManager = currentUser.role === 'super_admin' || currentUser.role === 'admin';
+  const canViewAllOrders =
+    currentUser.role === 'super_admin' ||
+    currentUser.role === 'admin' ||
+    currentUser.role === 'controller' ||
+    currentUser.role === 'staff' ||
+    currentUser.role === 'kitchen' ||
+    currentUser.role === 'courier' ||
+    currentUser.role === 'seller';
 
   if (isFirebaseConfigured && db) {
     const ordersCol = collection(db, 'orders');
-    const q = isManager
+    const q = canViewAllOrders
       ? query(ordersCol, orderBy('createdAt', 'desc'))
-      : currentUser.role === 'controller'
-        ? query(
-            ordersCol,
-            where('controllerId', '==', currentUser.id),
-            orderBy('createdAt', 'desc')
-          )
-        : query(
-            ordersCol,
-            where('clientId', '==', currentUser.id),
-            orderBy('createdAt', 'desc')
-          );
+      : query(
+          ordersCol,
+          where('clientId', '==', currentUser.id),
+          orderBy('createdAt', 'desc')
+        );
 
     return onSnapshot(q, (snap) => {
       const list = snap.docs.map((d) => ({
@@ -984,10 +985,8 @@ export function subscribeOrders(
     const all = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS).sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-    if (isManager) {
+    if (canViewAllOrders) {
       onChange(all);
-    } else if (currentUser.role === 'controller') {
-      onChange(all.filter((o) => o.controllerId === currentUser.id));
     } else {
       onChange(all.filter((o) => o.clientId === currentUser.id));
     }
@@ -1021,6 +1020,9 @@ export async function createOrder(input: {
   controllerName?: string;
   creditDueDate?: string | null;
   creditStatus?: 'none' | 'pending_approval' | 'approved' | 'rejected';
+  paymentConfirmed?: boolean;
+  orderOrigin?: 'app' | 'pos_operator';
+  clientPhone?: string;
 }): Promise<MarmitaOrder> {
   const now = new Date().toISOString();
   const orderItems = input.items
@@ -1048,10 +1050,15 @@ export async function createOrder(input: {
   const targetClient = input.client || input.currentUser;
   const orderCode = `MRM-${Math.floor(1000 + Math.random() * 9000)}`;
 
+  const isPaid = Boolean(input.paymentConfirmed);
+  const isCreditApproved = input.creditStatus === 'approved';
+  const targetPhone = (input.clientPhone || targetClient.phone || '').trim();
+
   const payload: Omit<MarmitaOrder, 'id'> = {
     orderCode,
     clientId: targetClient.id,
     clientName: targetClient.name,
+    clientPhone: targetPhone,
     controllerId,
     controllerName,
     controllerCommissionRate,
@@ -1061,8 +1068,8 @@ export async function createOrder(input: {
     discountAmount: input.discountAmount,
     deliveryFee: input.deliveryFee,
     totalAmount: input.totalAmount,
-    debtAmount: input.totalAmount,
-    paidAmount: 0,
+    debtAmount: isPaid ? 0 : input.totalAmount,
+    paidAmount: isPaid ? input.totalAmount : 0,
     status: 'recebido',
     notes: input.notes?.trim() || '',
     deliveryMode: input.deliveryMode,
@@ -1071,22 +1078,23 @@ export async function createOrder(input: {
     promoCode: input.promoCode?.trim() || '',
     paymentMethod: input.paymentMethod,
     nif: input.nif?.trim() || '',
-    paymentConfirmed: false,
+    paymentConfirmed: isPaid,
     deliveryZone: input.deliveryZone || '',
     estimatedDistanceKm: input.estimatedDistanceKm || 0,
     deliveryPostalCode: input.deliveryPostalCode || '',
     deliveryLocality: input.deliveryLocality || '',
     isNightRate: Boolean(input.isNightRate),
+    orderOrigin: input.orderOrigin || (isController || input.currentUser.role === 'admin' || input.currentUser.role === 'super_admin' ? 'pos_operator' : 'app'),
     creditDueDate: input.creditDueDate || null,
     creditStatus: input.creditStatus || (input.paymentMethod === 'fiado' ? 'pending_approval' : 'none'),
-    creditApprovedBy: null,
-    creditApprovedAt: null,
+    creditApprovedBy: isCreditApproved ? input.currentUser.name : null,
+    creditApprovedAt: isCreditApproved ? now : null,
     creditSettledAt: null,
     createdById: input.currentUser.id,
     createdByRole: input.currentUser.role,
     createdAt: now,
     updatedAt: now,
-    paidAt: null,
+    paidAt: isPaid ? now : null,
   };
 
   if (isFirebaseConfigured && db) {

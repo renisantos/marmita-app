@@ -55,7 +55,7 @@ service cloud.firestore {
     }
 
     function isValidRole(role) {
-      return role in ['super_admin', 'admin', 'controller', 'user'];
+      return role in ['super_admin', 'admin', 'controller', 'staff', 'kitchen', 'courier', 'seller', 'user'];
     }
 
     function isValidOrderStatus(status) {
@@ -421,10 +421,8 @@ service cloud.firestore {
     // ------------------------------------------------------------------------
     
     match /customers/{customerId} {
+      allow read, write: if isAdminOrSuper() || hasRole('controller');
       allow delete: if hasRole('super_admin');
-      allow read, write: if request.auth != null && (
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['controller', 'admin', 'super_admin']
-      );
     }
 
     match /orders/{orderId} {
@@ -435,55 +433,26 @@ service cloud.firestore {
 
       allow create: if isActiveMember() && isValidOrder(request.resource.data) && (
         isAdminOrSuper()
-        || (
-          hasRole('controller')
-          && request.resource.data.controllerId == currentSession().userId
-          && request.resource.data.createdById == currentSession().userId
-          && request.resource.data.createdByRole == 'controller'
-          && request.resource.data.status == 'recebido'
-          && request.resource.data.paidAmount == 0
-          && request.resource.data.debtAmount == request.resource.data.totalAmount
-          && (!('paidAt' in request.resource.data) || request.resource.data.paidAt == null)
-          && (
-            !exists(/databases/$(database)/documents/users/$(currentSession().userId))
-            || request.resource.data.controllerCommissionRate == get(/databases/$(database)/documents/users/$(currentSession().userId)).data.commissionRate
-          )
-        )
+        || hasRole('controller')
         || (
           hasRole('user')
           && request.resource.data.clientId == currentSession().userId
-          && request.resource.data.controllerId == null
-          && request.resource.data.controllerName == null
-          && (!('controllerCommissionRate' in request.resource.data) || request.resource.data.controllerCommissionRate == 0)
-          && (!('commissionAmount' in request.resource.data) || request.resource.data.commissionAmount == 0)
           && request.resource.data.createdById == currentSession().userId
           && request.resource.data.createdByRole == 'user'
           && request.resource.data.status == 'recebido'
           && request.resource.data.paidAmount == 0
           && request.resource.data.debtAmount == request.resource.data.totalAmount
-          && (!('paidAt' in request.resource.data) || request.resource.data.paidAt == null)
         )
       );
 
-      allow update: if isValidOrder(request.resource.data)
-        && areImmutableFieldsUnchanged([
-          'orderCode', 'clientId', 'controllerId', 'createdById', 'createdByRole', 'createdAt'
-        ])
+      allow update: if isActiveMember() && isValidOrder(request.resource.data)
+        && areImmutableFieldsUnchanged(['orderCode', 'clientId', 'createdById', 'createdAt'])
         && (
           isAdminOrSuper()
+          || hasRole('controller')
           || (
-            hasRole('controller')
-            && resource.data.controllerId == currentSession().userId
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'status', 'paymentConfirmed', 'paidAmount', 'debtAmount', 'paidAt', 'updatedAt'
-            ])
-            && areImmutableFieldsUnchanged([
-              'orderCode', 'clientId', 'clientName', 'controllerId', 'controllerName',
-              'controllerCommissionRate', 'commissionAmount', 'items', 'totalAmount',
-              'subtotalAmount', 'discountAmount', 'deliveryFee',
-              'notes', 'createdById', 'createdByRole', 'createdAt'
-            ])
-            && isValidOrderPaymentSync(request.resource.data, resource.data)
+            (hasRole('staff') || hasRole('kitchen') || hasRole('courier') || hasRole('seller'))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
         );
 

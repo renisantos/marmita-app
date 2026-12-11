@@ -101,6 +101,7 @@ export interface MarmitaOrder {
   createdAt: string;
   updatedAt: string;
   paidAt?: string | null;
+  orderOrigin?: 'app' | 'pos_operator';
   // Campos de Pagamento a Crédito / Fiado
   creditDueDate?: string | null;
   creditStatus?: CreditStatus;

@@ -1,4 +1,4 @@
-import { collection, query, where, getDocs, setDoc, doc, Timestamp } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, setDoc, Timestamp } from 'firebase/firestore';
 import { db } from '../services/firebase';
 import { MarmitaOrder } from '../types';
 
@@ -22,28 +22,28 @@ export const sanitizeFirestoreData = async (order: Partial<MarmitaOrder>) => {
     const rawPhone = order.clientPhone.replace(/\D/g, '');
     if (!rawPhone || !db) return;
     const customerRef = doc(db, 'customers', rawPhone);
-    const existing = await getDocs(query(collection(db, 'customers'), where('phone', '==', rawPhone)));
+    const existingSnap = await getDoc(customerRef);
     
     let currentCount = 1;
-    let currentSpent = order.totalAmount || 0;
+    let currentSpent = Number(order.totalAmount || 0);
     let existingNotes = '';
     
-    if (!existing.empty) {
-      const data = existing.docs[0].data() as FrequentCustomer;
+    if (existingSnap.exists()) {
+      const data = existingSnap.data() as FrequentCustomer;
       currentCount = (data.ordersCount || 0) + 1;
-      currentSpent = (data.totalSpent || 0) + (order.totalAmount || 0);
+      currentSpent = Number((data.totalSpent || 0) + (order.totalAmount || 0));
       existingNotes = data.notes || '';
     }
     
     const customerData: FrequentCustomer = {
-      name: order.clientName,
+      name: order.clientName.trim(),
       phone: rawPhone,
       ordersCount: currentCount,
       totalSpent: currentSpent,
       lastOrderAt: Timestamp.now(),
-      lastAddress: order.address || '',
-      lastPostalCode: order.deliveryPostalCode || '',
-      lastCity: order.deliveryLocality || '',
+      lastAddress: (order.address || '').trim(),
+      lastPostalCode: (order.deliveryPostalCode || '').trim(),
+      lastCity: (order.deliveryLocality || '').trim(),
       notes: existingNotes,
     };
     
