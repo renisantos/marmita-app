@@ -72,6 +72,7 @@ export const DishFormModal: React.FC<DishFormModalProps> = ({
   const [iconUrl, setIconUrl] = useState(DISH_ICON_PRESETS[0].url);
   const [newIconLabel, setNewIconLabel] = useState('');
   const [available, setAvailable] = useState(true);
+  const [stockQuantity, setStockQuantity] = useState('');
   const [saving, setSaving] = useState(false);
   const [deletingDish, setDeletingDish] = useState(false);
   const [confirmDeleteDish, setConfirmDeleteDish] = useState(false);
@@ -105,6 +106,7 @@ export const DishFormModal: React.FC<DishFormModalProps> = ({
       setAllergens('');
       setIconUrl(fallbackIcon);
       setAvailable(true);
+      setStockQuantity('');
     }
   }, [isOpen, dish, icons]);
 
@@ -183,6 +185,7 @@ export const DishFormModal: React.FC<DishFormModalProps> = ({
 
     setSaving(true);
     try {
+      const parsedStock = stockQuantity.trim() === '' ? undefined : parseInt(stockQuantity.trim(), 10);
       await onSave({
         id: dish?.id,
         name: name.trim(),
@@ -194,6 +197,7 @@ export const DishFormModal: React.FC<DishFormModalProps> = ({
         allergens: allergens.trim(),
         iconUrl: iconUrl.trim() || icons[0]?.url || DISH_ICON_PRESETS[0].url,
         available,
+        stockQuantity: parsedStock,
         sortOrder: dish?.sortOrder ?? nextSortOrder,
       });
       onClose();

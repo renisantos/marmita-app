@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { CartProvider } from './contexts/CartContext';
@@ -7,6 +7,8 @@ import { BottomTabBar } from './components/BottomTabBar';
 import { LoginPage } from './pages/LoginPage';
 import { MenuPage } from './pages/MenuPage';
 import { CartPage } from './pages/CartPage';
+import { KitchenKdsView } from './components/KitchenKdsView';
+import { CourierRouteView } from './components/CourierRouteView';
 import { OrdersPage } from './pages/OrdersPage';
 import { StatsPage } from './pages/StatsPage';
 
@@ -29,7 +31,21 @@ const AppShell: React.FC = () => {
   }
 
   const isManagement = isController || isAdmin || isSuperAdmin;
-  const initialRedirect = isManagement || isStaff ? '/orders' : '/menu';
+  const [activeOrdersForApp, setActiveOrdersForApp] = useState<any[]>([]);
+  useEffect(() => {
+    if (!user || user.role === 'user' || user.role === 'seller') return;
+    let isActive = true;
+    import('./services/dataService').then(({ subscribeOrders }) => {
+       subscribeOrders(user, (allOrders: any[]) => {
+         if (isActive) setActiveOrdersForApp(allOrders);
+       });
+    });
+    return () => { isActive = false; };
+  }, [user]);
+
+  let initialRedirect = isManagement || isStaff ? '/orders' : '/menu';
+  if (user.role === 'kitchen') initialRedirect = '/kds';
+  if (user.role === 'courier') initialRedirect = '/route';
 
   return (
     <CartProvider>
@@ -47,6 +63,16 @@ const AppShell: React.FC = () => {
             path="/customers"
             element={(!isClient && !isStaff) ? <StatsPage defaultTab="customers" /> : <Navigate to="/menu" replace />}
           />
+          <Route path="/kds" element={
+            <div className="pb-[calc(76px+env(safe-area-inset-bottom,0px))] px-4 pt-6">
+               <KitchenKdsView orders={activeOrdersForApp} />
+            </div>
+          } />
+          <Route path="/route" element={
+            <div className="pb-[calc(76px+env(safe-area-inset-bottom,0px))] px-4 pt-6">
+               <CourierRouteView orders={activeOrdersForApp} />
+            </div>
+          } />
           <Route path="*" element={<Navigate to={initialRedirect} replace />} />
         </Routes>
         <BottomTabBar />

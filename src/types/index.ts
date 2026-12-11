@@ -31,6 +31,7 @@ export interface MarmitaDish {
   iconUrl: string;
   category?: string;
   available: boolean;
+  stockQuantity?: number;
   sortOrder: number;
 }
 
@@ -155,6 +156,7 @@ export interface EcommerceSettings {
   nightStart?: string;
   nightEnd?: string;
   nightSurchargeActive?: boolean;
+  tieredCommissions?: { threshold: number; rate: number }[];
 }
 
 export type PromoCodeType = 'percentage' | 'fixed' | 'free_delivery';

@@ -3,7 +3,7 @@ import { NavLink } from "react-router-dom";
 import {
   UtensilsCrossed,
   ShoppingBag,
-  ClipboardList,
+  ClipboardList, ChefHat, MapPin,
   BarChart3,
   Users,
 } from "lucide-react";
@@ -29,22 +29,38 @@ export const BottomTabBar: React.FC = () => {
       return [
         { to: "/menu", label: "Ementa", icon: UtensilsCrossed },
         { to: "/cart", label: "Carrinho", icon: ShoppingBag, badge: totalItems > 0 ? totalItems : undefined },
-        { to: "/orders", label: "Pedidos", icon: ClipboardList },
+        { to: "/orders", label: "Pedidos", icon: ClipboardList, ChefHat, MapPin },
       ];
     }
 
     // Para pessoal de cozinha/estafeta (modo KDS/estafeta)
+    if (user?.role === 'kitchen') {
+      return [
+        { to: "/kds", label: "KDS", icon: ChefHat },
+        { to: "/menu", label: "Ementa", icon: UtensilsCrossed },
+      ];
+    }
+    
+    if (user?.role === 'courier') {
+      return [
+        { to: "/route", label: "Rotas", icon: MapPin },
+        { to: "/menu", label: "Ementa", icon: UtensilsCrossed },
+      ];
+    }
+
     if (isStaff) {
       return [
-        { to: "/orders", label: "Pedidos", icon: ClipboardList },
+        { to: "/orders", label: "Pedidos", icon: ClipboardList, ChefHat, MapPin },
         { to: "/menu", label: "Ementa", icon: UtensilsCrossed },
       ];
     }
 
     // Para super_admin, admin e controller (gestão operacional e administrativa completa)
     return [
-      { to: "/orders", label: "Pedidos", icon: ClipboardList },
+      { to: "/orders", label: "Pedidos", icon: ClipboardList, ChefHat, MapPin },
       { to: "/customers", label: "Clientes", icon: Users },
+      { to: "/kds", label: "Cozinha", icon: ChefHat },
+      { to: "/route", label: "Estafeta", icon: MapPin },
       { to: "/menu", label: "Ementa", icon: UtensilsCrossed },
       { to: "/stats", label: isAdmin || isSuperAdmin ? "Finanças" : "Operação", icon: BarChart3 },
       { to: "/cart", label: "Carrinho", icon: ShoppingBag, badge: totalItems > 0 ? totalItems : undefined },

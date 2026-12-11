@@ -250,6 +250,15 @@ export const MenuPage: React.FC = () => {
                               {dish.category}
                             </span>
                           )}
+                          {dish.stockQuantity !== undefined && dish.stockQuantity > 0 && (
+                            <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                              dish.stockQuantity <= 5
+                                ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400 ring-1 ring-inset ring-rose-500/20'
+                                : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
+                            }`}>
+                              Stock: {dish.stockQuantity}
+                            </span>
+                          )}
                           {dish.calories && (
                             <span className="inline-flex items-center gap-0.5">
                               <Flame className="h-3 w-3 text-amber-500" />
@@ -317,7 +326,7 @@ export const MenuPage: React.FC = () => {
                         </span>
                         <button
                           type="button"
-                          disabled={!dish.available}
+                          disabled={!dish.available || (dish.stockQuantity !== undefined && qty >= dish.stockQuantity)}
                           onClick={() => stepQty(dish.id, 1)}
                           className="flex h-8 w-8 items-center justify-center rounded-xl bg-orange-600 text-white shadow-2xs transition active:scale-95 disabled:opacity-40 disabled:grayscale"
                         >

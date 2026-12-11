@@ -12,6 +12,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  runTransaction,
 } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured } from './firebase';
 import { sanitizeFirestoreData } from '../utils/firestoreSanitize';
@@ -1370,8 +1371,52 @@ export async function createOrder(input: {
 
   if (isFirebaseConfigured && db) {
     await ensureActiveFirestoreSession(input.currentUser);
-    const docRef = await addDoc(collection(db, 'orders'), sanitizeFirestoreData(payload));
-    const createdOrder: MarmitaOrder = { id: docRef.id, ...payload };
+    
+    const createdOrder = await runTransaction(db, async (transaction) => {
+      // 1. Read all dish stocks
+      const dishRefs = orderItems.map(item => doc(db as any, 'menu', item.dishId));
+      const dishDocs = await Promise.all(dishRefs.map(ref => transaction.get(ref)));
+      
+      const updates: { ref: any; data: any }[] = [];
+      
+      // 2. Validate and prepare stock decrements
+      for (let i = 0; i < orderItems.length; i++) {
+        const item = orderItems[i];
+        const dishDoc = dishDocs[i];
+        
+        if (dishDoc.exists()) {
+          const dishData = dishDoc.data() as MarmitaDish;
+          if (!dishData.available) {
+            throw new Error(`O prato "${item.name}" já não se encontra disponível.`);
+          }
+          if (dishData.stockQuantity !== undefined) {
+            if (dishData.stockQuantity < item.quantity) {
+              throw new Error(`Stock insuficiente para "${item.name}". Disponíveis: ${dishData.stockQuantity}`);
+            }
+            const newStock = dishData.stockQuantity - item.quantity;
+            updates.push({
+              ref: dishRefs[i],
+              data: {
+                stockQuantity: newStock,
+                available: newStock > 0
+              }
+            });
+          }
+        }
+      }
+      
+      // 3. Apply updates
+      for (const update of updates) {
+        transaction.update(update.ref, sanitizeFirestoreData(update.data));
+      }
+      
+      // 4. Create Order
+      const newOrderRef = doc(collection(db as any, 'orders'));
+      transaction.set(newOrderRef, sanitizeFirestoreData(payload));
+      
+      return { id: newOrderRef.id, ...payload } as MarmitaOrder;
+    });
+
     // Sincronizar cliente em Clientes Frequentes automaticamente (especialmente em crédito / fiado ou pedidos POS)
     if (payload.paymentMethod === 'fiado' || payload.orderOrigin === 'pos_operator' || payload.clientPhone) {
       await upsertFrequentCustomerFromOrder(createdOrder, { incrementStats: true }).catch(() => undefined);
@@ -1406,28 +1451,65 @@ export async function updateOrderStatus(
 
   const patch: Partial<MarmitaOrder> = {
     status: nextStatus,
-    paymentConfirmed: isPaid,
-    paymentStatus: isPaid ? 'paid' : 'pending',
-    isPaid,
-    paidAmount: isPaid ? order.totalAmount : 0,
-    debtAmount: isPaid ? 0 : order.totalAmount,
-    paidAt: isPaid ? (order.paidAt || now) : null,
-    settledAt: isPaid ? (order.settledAt || now) : null,
-    settledBy: isPaid ? (order.settledBy || actorName) : null,
-    ...(isPaid && wasFiado
-      ? {
-          creditStatus: 'settled',
-          creditSettledAt: order.creditSettledAt || now,
-          creditSettledBy: order.creditSettledBy || actorName,
-        }
-      : {}),
     updatedAt: now,
   };
+
+  // Só adiciona os campos de pagamento se houver alteração real do estado de pagamento
+  // Isto evita disparar regras restritas do Firestore para papéis como kitchen e courier
+  const paymentStateChanged = paymentConfirmed !== undefined && isPaid !== Boolean(order.isPaid);
+  if (paymentStateChanged) {
+    patch.paymentConfirmed = isPaid;
+    patch.paymentStatus = isPaid ? 'paid' : 'pending';
+    patch.isPaid = isPaid;
+    patch.paidAmount = isPaid ? order.totalAmount : 0;
+    patch.debtAmount = isPaid ? 0 : order.totalAmount;
+    patch.paidAt = isPaid ? (order.paidAt || now) : null;
+    patch.settledAt = isPaid ? (order.settledAt || now) : null;
+    patch.settledBy = isPaid ? (order.settledBy || actorName) : null;
+    
+    if (isPaid && wasFiado) {
+      patch.creditStatus = 'settled';
+      patch.creditSettledAt = order.creditSettledAt || now;
+      patch.creditSettledBy = order.creditSettledBy || actorName;
+    }
+  }
 
   if (isFirebaseConfigured && db) {
     if (!order.id) throw new Error('Identificador da encomenda não encontrado.');
     await ensureActiveFirestoreSession(settledByUser);
-    await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
+    
+    if (nextStatus === 'cancelado' && order.status !== 'cancelado') {
+      await runTransaction(db, async (transaction) => {
+        const dishRefs = order.items.map(item => doc(db as any, 'menu', item.dishId));
+        const dishDocs = await Promise.all(dishRefs.map(ref => transaction.get(ref)));
+        
+        const updates: { ref: any; data: any }[] = [];
+        for (let i = 0; i < order.items.length; i++) {
+          const item = order.items[i];
+          const dishDoc = dishDocs[i];
+          if (dishDoc.exists()) {
+            const dishData = dishDoc.data() as MarmitaDish;
+            if (dishData.stockQuantity !== undefined) {
+              updates.push({
+                ref: dishRefs[i],
+                data: {
+                  stockQuantity: dishData.stockQuantity + item.quantity,
+                  available: true // always make available when stock is restored
+                }
+              });
+            }
+          }
+        }
+        
+        for (const update of updates) {
+          transaction.update(update.ref, sanitizeFirestoreData(update.data));
+        }
+        transaction.update(doc(db as any, 'orders', order.id), sanitizeFirestoreData(patch));
+      });
+    } else {
+      await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
+    }
+    
     if (isPaid) {
       await upsertFrequentCustomerFromOrder({ ...order, ...patch }, { incrementStats: false }).catch(() => undefined);
     }

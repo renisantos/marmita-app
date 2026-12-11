@@ -27,9 +27,11 @@ import {
   subscribeReviews, 
   subscribePromoCodes, 
   addPromoCode, 
-  deletePromoCode 
+  deletePromoCode,
+  getEcommerceSettings,
+  DEFAULT_ECOMMERCE_SETTINGS
 } from '../services/dataService';
-import type { MarmitaOrder, Review, PromoCode, PromoCodeType } from '../types';
+import type { MarmitaOrder, Review, PromoCode, PromoCodeType, EcommerceSettings } from '../types';
 import {
   formatDateTimePt,
   formatEur,
@@ -73,6 +75,11 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
   const [reviews, setReviews] = useState<Review[]>([]);
   const [promoCodes, setPromoCodes] = useState<PromoCode[]>([]);
   const [period, setPeriod] = useState<PeriodFilter>('month');
+  const [settings, setSettings] = useState<EcommerceSettings>(DEFAULT_ECOMMERCE_SETTINGS);
+
+  useEffect(() => {
+    getEcommerceSettings().then(setSettings).catch(() => undefined);
+  }, []);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   // Promo Form
@@ -126,7 +133,40 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
     const receivedDeliveryFees = selfDeliveries.filter(o => isOrderSettled(o)).reduce((sum, o) => sum + (o.deliveryFee || 0), 0);
     const pendingDeliveryFees = selfDeliveries.filter(o => !isOrderSettled(o)).reduce((sum, o) => sum + (o.deliveryFee || 0), 0);
     const totalDeliveryFees = receivedDeliveryFees + pendingDeliveryFees;
-    const commissionTotal = periodOrders.filter(o => o.assignedControllerId === user.id || o.controllerId === user.id).reduce((sum, o) => sum + (o.commissionAmount || 0), 0);
+    
+    const selfOrders = periodOrders.filter(o => (o.assignedControllerId === user.id || o.controllerId === user.id) && o.status !== 'cancelado');
+    const eligibleSalesTotal = selfOrders.reduce((sum, o) => sum + o.subtotalAmount, 0);
+    
+    let commissionTotal = 0;
+    let currentTier = { threshold: 0, rate: user.commissionRate || 0 };
+    let nextTier = null;
+    let commissionProgress = 100;
+    
+    if (settings.tieredCommissions && settings.tieredCommissions.length > 0) {
+      const tiers = [...settings.tieredCommissions].sort((a, b) => a.threshold - b.threshold);
+      
+
+      
+      for (let i = 0; i < tiers.length; i++) {
+        const tier = tiers[i];
+        const nextThreshold = tiers[i+1]?.threshold || Infinity;
+        const bucketSize = nextThreshold - tier.threshold;
+        
+        const salesInBucket = Math.min(Math.max(0, eligibleSalesTotal - tier.threshold), bucketSize);
+        commissionTotal += salesInBucket * tier.rate;
+        
+        if (eligibleSalesTotal >= tier.threshold) {
+          currentTier = tier;
+          nextTier = tiers[i+1] || null;
+        }
+      }
+      
+      if (nextTier) {
+        commissionProgress = Math.min(100, Math.max(0, (eligibleSalesTotal / nextTier.threshold) * 100));
+      }
+    } else {
+      commissionTotal = eligibleSalesTotal * (user.commissionRate / 100);
+    }
 
     return {
       deliveriesCount: selfDeliveries.length,
@@ -134,9 +174,13 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
       pendingDeliveryFees,
       totalDeliveryFees,
       commissionTotal,
-      selfDeliveries
+      selfDeliveries,
+      eligibleSalesTotal,
+      currentTier,
+      nextTier,
+      commissionProgress
     };
-  }, [periodOrders, user, isController]);
+  }, [periodOrders, user, isController, settings]);
 
   // Métricas Consolidadas
   const metrics = useMemo(() => {

@@ -195,7 +195,7 @@ service cloud.firestore {
     function isValidMenuDish(data, itemId) {
       return hasOnlyAllowedFields([
           'id', 'name', 'description', 'price', 'calories', 'allergens',
-          'proteinGrams', 'iconUrl', 'category', 'available', 'sortOrder'
+          'proteinGrams', 'iconUrl', 'category', 'available', 'stockQuantity', 'sortOrder'
         ])
         && hasRequiredFields([
           'id', 'name', 'description', 'price', 'iconUrl', 'available', 'sortOrder'
@@ -377,9 +377,13 @@ service cloud.firestore {
     match /menu/{itemId} {
       allow read: if isActiveMember();
       allow create: if isAdminOrSuper() && isValidMenuDish(request.resource.data, itemId);
-      allow update: if isAdminOrSuper()
+      allow update: if (isAdminOrSuper()
         && isValidMenuDish(request.resource.data, itemId)
-        && areImmutableFieldsUnchanged(['id']);
+        && areImmutableFieldsUnchanged(['id']))
+        || (
+          isActiveMember()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stockQuantity', 'available'])
+        );
       allow delete: if isAdminOrSuper();
     }
 
