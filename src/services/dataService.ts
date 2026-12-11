@@ -341,26 +341,66 @@ export async function logoutSession(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Configurações de Logística (Ecommerce Settings)
+// Configurações de Logística (Ecommerce Settings - Zonas Santo Amaro, Oeiras)
 // ---------------------------------------------------------------------------
-export async function getEcommerceSettings(): Promise<EcommerceSettings> {
-  const defaultSettings: EcommerceSettings = {
-    deliveryFee: 0,
-    minOrderValue: 0,
-    freeDeliveryThreshold: 0,
-    activeTimeWindows: [],
-  };
+export const DEFAULT_ECOMMERCE_SETTINGS: EcommerceSettings = {
+  deliveryFee: 5,
+  minOrderValue: 0,
+  freeDeliveryThreshold: 40,
+  activeTimeWindows: [
+    'Almoço (12:00 - 14:30)',
+    'Jantar (19:30 - 22:30)',
+    'Ceia / Madrugada (00:00 - 03:00)',
+  ],
+  zone1: {
+    maxKm: 6,
+    fee: 5,
+    minOrder: 0,
+    name: 'Zona 1 (Até 6 km — Local)',
+  },
+  zone2: {
+    maxKm: 15,
+    fee: 10,
+    minOrder: 20,
+    name: 'Zona 2 (6 km a 15 km — Alargada)',
+  },
+  zone3: {
+    maxKm: 25,
+    fee: 15,
+    minOrder: 30,
+    name: 'Zona 3 (15 km a 25 km — Extra)',
+  },
+  nightSurchargePercent: 50,
+  nightStart: '00:00',
+  nightEnd: '06:00',
+  nightSurchargeActive: true,
+};
 
+export async function getEcommerceSettings(): Promise<EcommerceSettings> {
   if (isFirebaseConfigured && db) {
     const snap = await getDoc(doc(db, 'settings', 'ecommerce'));
     if (snap.exists()) {
-      return snap.data() as EcommerceSettings;
+      const data = snap.data() as Partial<EcommerceSettings>;
+      return {
+        ...DEFAULT_ECOMMERCE_SETTINGS,
+        ...data,
+        zone1: { ...DEFAULT_ECOMMERCE_SETTINGS.zone1!, ...(data.zone1 || {}) },
+        zone2: { ...DEFAULT_ECOMMERCE_SETTINGS.zone2!, ...(data.zone2 || {}) },
+        zone3: { ...DEFAULT_ECOMMERCE_SETTINGS.zone3!, ...(data.zone3 || {}) },
+      };
     }
-    return defaultSettings;
+    return DEFAULT_ECOMMERCE_SETTINGS;
   }
 
   ensureLocalSeeded();
-  return readJson<EcommerceSettings>(LS_KEYS.ecommerce, defaultSettings);
+  const stored = readJson<Partial<EcommerceSettings>>(LS_KEYS.ecommerce, DEFAULT_ECOMMERCE_SETTINGS);
+  return {
+    ...DEFAULT_ECOMMERCE_SETTINGS,
+    ...stored,
+    zone1: { ...DEFAULT_ECOMMERCE_SETTINGS.zone1!, ...(stored.zone1 || {}) },
+    zone2: { ...DEFAULT_ECOMMERCE_SETTINGS.zone2!, ...(stored.zone2 || {}) },
+    zone3: { ...DEFAULT_ECOMMERCE_SETTINGS.zone3!, ...(stored.zone3 || {}) },
+  };
 }
 
 export async function saveEcommerceSettings(settings: EcommerceSettings): Promise<void> {
@@ -972,6 +1012,12 @@ export async function createOrder(input: {
   discountAmount: number;
   deliveryFee: number;
   totalAmount: number;
+  // Campos dinâmicos de entrega por zona
+  deliveryZone?: string;
+  estimatedDistanceKm?: number;
+  deliveryPostalCode?: string;
+  deliveryLocality?: string;
+  isNightRate?: boolean;
 }): Promise<MarmitaOrder> {
   const now = new Date().toISOString();
   const orderItems = input.items
@@ -1023,6 +1069,11 @@ export async function createOrder(input: {
     paymentMethod: input.paymentMethod,
     nif: input.nif?.trim() || '',
     paymentConfirmed: false,
+    deliveryZone: input.deliveryZone || '',
+    estimatedDistanceKm: input.estimatedDistanceKm || 0,
+    deliveryPostalCode: input.deliveryPostalCode || '',
+    deliveryLocality: input.deliveryLocality || '',
+    isNightRate: Boolean(input.isNightRate),
     createdById: input.currentUser.id,
     createdByRole: input.currentUser.role,
     createdAt: now,

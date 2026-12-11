@@ -179,6 +179,7 @@ service cloud.firestore {
           'totalAmount', 'debtAmount', 'paidAmount', 'status', 'notes',
           'deliveryMode', 'address', 'timeWindow', 'promoCode', 'paymentMethod',
           'nif', 'paymentConfirmed',
+          'deliveryZone', 'estimatedDistanceKm', 'deliveryPostalCode', 'deliveryLocality', 'isNightRate',
           'createdById', 'createdByRole', 'createdAt', 'updatedAt', 'paidAt'
         ])
         && hasRequiredFields([
@@ -207,6 +208,11 @@ service cloud.firestore {
         && data.paymentConfirmed is bool
         && isValidOrderStatus(data.status)
         && (!('notes' in data) || isValidString(data.notes, 0, 500))
+        && (!('deliveryZone' in data) || isValidString(data.deliveryZone, 0, 100))
+        && (!('estimatedDistanceKm' in data) || data.estimatedDistanceKm is number)
+        && (!('deliveryPostalCode' in data) || isValidString(data.deliveryPostalCode, 0, 32))
+        && (!('deliveryLocality' in data) || isValidString(data.deliveryLocality, 0, 120))
+        && (!('isNightRate' in data) || data.isNightRate is bool)
         && isValidString(data.createdById, 1, 128)
         && isValidRole(data.createdByRole)
         && isValidString(data.createdAt, 1, 64)

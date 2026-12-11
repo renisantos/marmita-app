@@ -7,8 +7,13 @@ import {
   addSavedForLater,
   removeSavedForLater,
   getEcommerceSettings,
-  subscribePromoCodes
+  subscribePromoCodes,
+  DEFAULT_ECOMMERCE_SETTINGS
 } from '../services/dataService';
+import {
+  calculateDeliveryZone,
+  type DeliveryCalculationResult
+} from '../utils/deliveryCalculator';
 import type {
   AppUser,
   CartItem,
@@ -38,6 +43,11 @@ interface CartContextValue {
   setDeliveryMode: (mode: DeliveryMode) => void;
   address: string;
   setAddress: (addr: string) => void;
+  postalCode: string;
+  setPostalCode: (cp: string) => void;
+  localityId: string;
+  setLocalityId: (locId: string) => void;
+  deliveryCalc: DeliveryCalculationResult;
   timeWindow: string;
   setTimeWindow: (tw: string) => void;
   promoCodeInput: string;
@@ -81,6 +91,8 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>('delivery');
   const [address, setAddress] = useState<string>('');
+  const [postalCode, setPostalCode] = useState<string>('');
+  const [localityId, setLocalityId] = useState<string>('');
   const [timeWindow, setTimeWindow] = useState<string>('');
   const [promoCodeInput, setPromoCodeInput] = useState<string>('');
   const [appliedPromo, setAppliedPromo] = useState<PromoCode | null>(null);
@@ -88,12 +100,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [nif, setNif] = useState<string>('');
 
   const [availablePromos, setAvailablePromos] = useState<PromoCode[]>([]);
-  const [settings, setSettings] = useState<EcommerceSettings>({
-    deliveryFee: 2.5,
-    minOrderValue: 10,
-    freeDeliveryThreshold: 25,
-    activeTimeWindows: ['Almoço (12:00 - 13:30)', 'Jantar (19:30 - 21:00)'],
-  });
+  const [settings, setSettings] = useState<EcommerceSettings>(DEFAULT_ECOMMERCE_SETTINGS);
 
   // Load Settings
   useEffect(() => {
@@ -271,12 +278,22 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setPromoCodeInput('');
   };
 
+  const deliveryCalc = useMemo(() => {
+    return calculateDeliveryZone({
+      address,
+      postalCode,
+      localityId,
+      subtotal: subtotalAmount,
+      timeWindow,
+      settings,
+    });
+  }, [address, postalCode, localityId, subtotalAmount, timeWindow, settings]);
+
   const deliveryFee = useMemo(() => {
     if (deliveryMode === 'takeaway') return 0;
     if (appliedPromo?.type === 'free_delivery') return 0;
-    if (subtotalAmount >= settings.freeDeliveryThreshold) return 0;
-    return settings.deliveryFee;
-  }, [deliveryMode, appliedPromo, subtotalAmount, settings]);
+    return deliveryCalc.finalDeliveryFee;
+  }, [deliveryMode, appliedPromo, deliveryCalc]);
 
   const discountAmount = useMemo(() => {
     if (!appliedPromo) return 0;
@@ -297,11 +314,26 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     async (clients: AppUser[]): Promise<MarmitaOrder> => {
       if (!user) throw new Error('Utilizador não autenticado.');
       if (items.length === 0) throw new Error('O carrinho está vazio.');
-      if (subtotalAmount < settings.minOrderValue) {
-        throw new Error(`O valor mínimo de encomenda é de €${settings.minOrderValue.toFixed(2)}.`);
-      }
-      if (deliveryMode === 'delivery' && !address.trim()) {
-        throw new Error('Por favor forneça a morada de entrega.');
+
+      if (deliveryMode === 'delivery') {
+        if (!address.trim()) {
+          throw new Error('Por favor preencha a morada de entrega (Rua, Nº, Andar).');
+        }
+        if (!deliveryCalc.isDeliverable) {
+          throw new Error(
+            deliveryCalc.errorMessage ||
+              'Entrega indisponível para esta distância (> 25 km). Sugerimos levantamento Takeaway em Santo Amaro, Oeiras.'
+          );
+        }
+        if (!deliveryCalc.minOrderReached) {
+          throw new Error(
+            `O valor mínimo para entrega na ${deliveryCalc.zoneName} é de €${deliveryCalc.minOrderRequired.toFixed(2)}. Adicione mais €${deliveryCalc.minOrderDifference.toFixed(2)} ao carrinho ou escolha Takeaway.`
+          );
+        }
+      } else {
+        if (subtotalAmount < settings.minOrderValue) {
+          throw new Error(`O valor mínimo de encomenda é de €${settings.minOrderValue.toFixed(2)}.`);
+        }
       }
 
       const client =
@@ -324,6 +356,11 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         discountAmount,
         deliveryFee,
         totalAmount,
+        deliveryZone: deliveryMode === 'delivery' ? deliveryCalc.zoneName : 'Takeaway (Santo Amaro)',
+        estimatedDistanceKm: deliveryMode === 'delivery' ? deliveryCalc.estimatedDistanceKm : 0,
+        deliveryPostalCode: deliveryMode === 'delivery' ? postalCode : '',
+        deliveryLocality: deliveryMode === 'delivery' ? (deliveryCalc.detectedLocality || localityId) : 'Santo Amaro, Oeiras',
+        isNightRate: deliveryMode === 'delivery' ? deliveryCalc.isNightRate : false,
       });
 
       await clearCart();
@@ -336,6 +373,9 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       notes,
       deliveryMode,
       address,
+      postalCode,
+      localityId,
+      deliveryCalc,
       timeWindow,
       appliedPromo,
       paymentMethod,
@@ -366,6 +406,11 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setDeliveryMode,
         address,
         setAddress,
+        postalCode,
+        setPostalCode,
+        localityId,
+        setLocalityId,
+        deliveryCalc,
         timeWindow,
         setTimeWindow,
         promoCodeInput,

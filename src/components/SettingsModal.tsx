@@ -1,25 +1,44 @@
 import React, { useState, useEffect } from 'react';
-import { X, Moon, Sun, Monitor, Loader2, Save, KeyRound, Copy, Trash2 } from 'lucide-react';
+import {
+  X,
+  Moon,
+  Sun,
+  Monitor,
+  Loader2,
+  Save,
+  KeyRound,
+  Copy,
+  Trash2,
+  Truck,
+  ShieldCheck,
+  CheckCircle
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useToast } from '../contexts/ToastContext';
-import { getEcommerceSettings, saveEcommerceSettings, subscribeUsers, createAppUser, updateAppUser, deleteAppUser } from '../services/dataService';
+import {
+  getEcommerceSettings,
+  saveEcommerceSettings,
+  subscribeUsers,
+  createAppUser,
+  updateAppUser,
+  deleteAppUser,
+  DEFAULT_ECOMMERCE_SETTINGS,
+} from '../services/dataService';
+import { SUPER_ADMIN_ACCESS_KEY } from '../services/seedData';
 import type { EcommerceSettings, AppUser, UserRole } from '../types';
 
 export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const { user, isSuperAdmin, isAdmin } = useAuth();
   const { theme, setTheme } = useTheme();
   const { showToast } = useToast();
-  
+
   const [activeTab, setActiveTab] = useState<'general' | 'keys'>('general');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [settings, setSettings] = useState<EcommerceSettings>({
-    deliveryFee: 0,
-    minOrderValue: 0,
-    freeDeliveryThreshold: 0,
-    activeTimeWindows: [],
-  });
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const [settings, setSettings] = useState<EcommerceSettings>(DEFAULT_ECOMMERCE_SETTINGS);
 
   const canEditSettings = isSuperAdmin || isAdmin;
 
@@ -34,7 +53,15 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     if (canEditSettings) {
       setLoading(true);
       getEcommerceSettings()
-        .then(setSettings)
+        .then((loaded) => {
+          setSettings({
+            ...DEFAULT_ECOMMERCE_SETTINGS,
+            ...loaded,
+            zone1: { ...DEFAULT_ECOMMERCE_SETTINGS.zone1!, ...(loaded.zone1 || {}) },
+            zone2: { ...DEFAULT_ECOMMERCE_SETTINGS.zone2!, ...(loaded.zone2 || {}) },
+            zone3: { ...DEFAULT_ECOMMERCE_SETTINGS.zone3!, ...(loaded.zone3 || {}) },
+          });
+        })
         .catch(() => showToast('Erro ao carregar definições', 'error'))
         .finally(() => setLoading(false));
     }
@@ -53,7 +80,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
       await saveEcommerceSettings(settings);
       showToast('Definições guardadas com sucesso!', 'success');
       onClose();
-    } catch (err) {
+    } catch {
       showToast('Erro ao guardar definições', 'error');
     } finally {
       setSaving(false);
@@ -95,6 +122,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const handleToggleKey = async (u: AppUser) => {
     try {
       await updateAppUser(u.id, { isActive: !u.isActive });
+      showToast(u.isActive ? 'Chave desativada.' : 'Chave ativada!', 'info');
     } catch {
       showToast('Erro ao atualizar estado.', 'error');
     }
@@ -113,15 +141,55 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const copyKey = (key: string) => {
     if (navigator.clipboard) {
       navigator.clipboard.writeText(key);
+      setCopiedKey(key);
       showToast('Chave copiada!', 'success');
+      setTimeout(() => setCopiedKey(null), 2000);
     }
   };
+
+  // Garante que o Super Administrador Principal está sempre no topo da lista
+  const fullUserList = React.useMemo(() => {
+    const hasMaster = users.some(
+      (u) => u.id === 'super_admin_root' || u.accessKey === SUPER_ADMIN_ACCESS_KEY
+    );
+
+    const baseList: AppUser[] = hasMaster
+      ? [...users]
+      : [
+          {
+            id: 'super_admin_root',
+            name: 'Super Administrador Principal',
+            phone: '+351 910 000 001',
+            role: 'super_admin',
+            accessKey: SUPER_ADMIN_ACCESS_KEY,
+            commissionRate: 0,
+            isActive: true,
+            createdAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-01T00:00:00.000Z',
+          },
+          ...users,
+        ];
+
+    return baseList.sort((a, b) => {
+      const aIsMaster = a.id === 'super_admin_root' || a.accessKey === SUPER_ADMIN_ACCESS_KEY;
+      const bIsMaster = b.id === 'super_admin_root' || b.accessKey === SUPER_ADMIN_ACCESS_KEY;
+      if (aIsMaster) return -1;
+      if (bIsMaster) return 1;
+      return a.name.localeCompare(b.name);
+    });
+  }, [users]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
       <div className="w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
+        {/* Header Modal */}
         <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 p-4">
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white">Definições</h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white">Definições</h2>
+            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-orange-100 dark:bg-orange-950/60 text-orange-800 dark:text-orange-300">
+              Santo Amaro, Oeiras
+            </span>
+          </div>
           <button
             onClick={onClose}
             className="rounded-full p-2 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer"
@@ -130,6 +198,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
           </button>
         </div>
 
+        {/* Tab Selector */}
         {canEditSettings && (
           <div className="flex border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 px-4 pt-2 gap-4">
             <button
@@ -157,13 +226,14 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
           </div>
         )}
 
-        <div className="overflow-y-auto p-5 space-y-8 flex-1">
-          
+        <div className="overflow-y-auto p-5 space-y-7 flex-1">
           {activeTab === 'general' && (
             <>
               {/* Seção Tema */}
               <section>
-                <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-4">Aparência Visual</h3>
+                <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
+                  Aparência Visual
+                </h3>
                 <div className="grid grid-cols-3 gap-3">
                   <button
                     type="button"
@@ -204,48 +274,285 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 </div>
               </section>
 
-              {/* Configurações Admin (Logística) */}
+              {/* Configurações Admin (Logística de Entregas por Zona) */}
               {canEditSettings && (
-                <section>
-                  <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-4">Logística & Checkout</h3>
+                <section className="space-y-4">
+                  <div className="flex items-center gap-2">
+                    <Truck className="h-4 w-4 text-orange-600 dark:text-orange-400" />
+                    <h3 className="text-sm font-bold uppercase tracking-wider text-slate-900 dark:text-white">
+                      Zonas de Entrega (Partida: Santo Amaro, Oeiras)
+                    </h3>
+                  </div>
+
                   {loading ? (
-                    <div className="flex justify-center p-4"><Loader2 className="animate-spin text-slate-400 h-6 w-6" /></div>
+                    <div className="flex justify-center p-4">
+                      <Loader2 className="animate-spin text-slate-400 h-6 w-6" />
+                    </div>
                   ) : (
                     <div className="space-y-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                          Taxa de Entrega (€)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          value={settings.deliveryFee}
-                          onChange={(e) => setSettings({ ...settings, deliveryFee: Number(e.target.value) })}
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-white outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500 transition-colors"
-                        />
+                      {/* Zona 1 */}
+                      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 p-3.5 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-tight">
+                            Zona 1 (Até 6 km — Local)
+                          </span>
+                          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold">
+                            Oeiras / Carcavelos
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                          Santo Amaro, Oeiras, Paço de Arcos, Caxias, Carcavelos, Figueirinha (CP 2780, 2775)
+                        </p>
+                        <div className="grid grid-cols-2 gap-3 pt-1">
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">
+                              Taxa Base (€)
+                            </label>
+                            <input
+                              type="number"
+                              step="0.5"
+                              value={settings.zone1?.fee ?? 5}
+                              onChange={(e) =>
+                                setSettings({
+                                  ...settings,
+                                  zone1: {
+                                    ...settings.zone1!,
+                                    fee: Number(e.target.value),
+                                  },
+                                })
+                              }
+                              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-orange-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">
+                              Pedido Mínimo (€)
+                            </label>
+                            <input
+                              type="number"
+                              step="1"
+                              value={settings.zone1?.minOrder ?? 0}
+                              onChange={(e) =>
+                                setSettings({
+                                  ...settings,
+                                  zone1: {
+                                    ...settings.zone1!,
+                                    minOrder: Number(e.target.value),
+                                  },
+                                })
+                              }
+                              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-orange-500"
+                            />
+                          </div>
+                        </div>
                       </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                          Valor Mínimo de Encomenda (€)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          value={settings.minOrderValue}
-                          onChange={(e) => setSettings({ ...settings, minOrderValue: Number(e.target.value) })}
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-white outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500 transition-colors"
-                        />
+
+                      {/* Zona 2 */}
+                      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 p-3.5 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-tight">
+                            Zona 2 (6 km a 15 km — Alargada)
+                          </span>
+                          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 font-bold">
+                            Linha &amp; Arredores
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                          Parede, S. Domingos de Rana, Estoril, Cascais, Linda-a-Velha, Algés, Carnaxide, Porto Salvo, Cacém (CP 2765, 2750, 2790, 2795, 1495, 2740, 2735)
+                        </p>
+                        <div className="grid grid-cols-2 gap-3 pt-1">
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">
+                              Taxa Base (€)
+                            </label>
+                            <input
+                              type="number"
+                              step="0.5"
+                              value={settings.zone2?.fee ?? 10}
+                              onChange={(e) =>
+                                setSettings({
+                                  ...settings,
+                                  zone2: {
+                                    ...settings.zone2!,
+                                    fee: Number(e.target.value),
+                                  },
+                                })
+                              }
+                              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-orange-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">
+                              Pedido Mínimo (€)
+                            </label>
+                            <input
+                              type="number"
+                              step="1"
+                              value={settings.zone2?.minOrder ?? 20}
+                              onChange={(e) =>
+                                setSettings({
+                                  ...settings,
+                                  zone2: {
+                                    ...settings.zone2!,
+                                    minOrder: Number(e.target.value),
+                                  },
+                                })
+                              }
+                              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-orange-500"
+                            />
+                          </div>
+                        </div>
                       </div>
+
+                      {/* Zona 3 */}
+                      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 p-3.5 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-tight">
+                            Zona 3 (15 km a 25 km — Extra)
+                          </span>
+                          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300 font-bold">
+                            Lisboa / Sintra / Amadora
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                          Lisboa (Belém, Alcântara, Centro), Alcabideche, Sintra Sul, Amadora, Odivelas (CP 1300, 1400, 1200, 1000, 2645, 2725, 2700, 2675)
+                        </p>
+                        <div className="grid grid-cols-2 gap-3 pt-1">
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">
+                              Taxa Base (€)
+                            </label>
+                            <input
+                              type="number"
+                              step="0.5"
+                              value={settings.zone3?.fee ?? 15}
+                              onChange={(e) =>
+                                setSettings({
+                                  ...settings,
+                                  zone3: {
+                                    ...settings.zone3!,
+                                    fee: Number(e.target.value),
+                                  },
+                                })
+                              }
+                              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-orange-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">
+                              Pedido Mínimo (€)
+                            </label>
+                            <input
+                              type="number"
+                              step="1"
+                              value={settings.zone3?.minOrder ?? 30}
+                              onChange={(e) =>
+                                setSettings({
+                                  ...settings,
+                                  zone3: {
+                                    ...settings.zone3!,
+                                    minOrder: Number(e.target.value),
+                                  },
+                                })
+                              }
+                              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-orange-500"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Taxa Noturna */}
+                      <div className="rounded-2xl border border-purple-200 dark:border-purple-900/60 bg-purple-50/40 dark:bg-purple-950/20 p-3.5 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-1.5">
+                            <Moon className="h-4 w-4 text-purple-600 dark:text-purple-400" />
+                            <span className="text-xs font-bold text-slate-900 dark:text-white">
+                              Acréscimo Noturno (+50% após meia-noite)
+                            </span>
+                          </div>
+                          <label className="relative inline-flex items-center cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={settings.nightSurchargeActive ?? true}
+                              onChange={(e) =>
+                                setSettings({
+                                  ...settings,
+                                  nightSurchargeActive: e.target.checked,
+                                })
+                              }
+                              className="sr-only peer"
+                            />
+                            <div className="w-9 h-5 bg-slate-300 dark:bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-purple-600"></div>
+                          </label>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">
+                              Percentagem (%)
+                            </label>
+                            <input
+                              type="number"
+                              value={settings.nightSurchargePercent ?? 50}
+                              onChange={(e) =>
+                                setSettings({
+                                  ...settings,
+                                  nightSurchargePercent: Number(e.target.value),
+                                })
+                              }
+                              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-purple-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">
+                              Início
+                            </label>
+                            <input
+                              type="text"
+                              value={settings.nightStart ?? '00:00'}
+                              onChange={(e) =>
+                                setSettings({
+                                  ...settings,
+                                  nightStart: e.target.value,
+                                })
+                              }
+                              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-purple-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">
+                              Fim
+                            </label>
+                            <input
+                              type="text"
+                              value={settings.nightEnd ?? '06:00'}
+                              onChange={(e) =>
+                                setSettings({
+                                  ...settings,
+                                  nightEnd: e.target.value,
+                                })
+                              }
+                              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-purple-500"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Entrega Grátis & Janelas */}
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                           Valor para Entrega Grátis (€)
                         </label>
                         <input
                           type="number"
-                          step="0.01"
+                          step="1"
                           value={settings.freeDeliveryThreshold}
-                          onChange={(e) => setSettings({ ...settings, freeDeliveryThreshold: Number(e.target.value) })}
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-white outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500 transition-colors"
+                          onChange={(e) =>
+                            setSettings({
+                              ...settings,
+                              freeDeliveryThreshold: Number(e.target.value),
+                            })
+                          }
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-white outline-none focus:border-orange-500 transition-colors"
                         />
                       </div>
                       <div>
@@ -255,9 +562,17 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                         <input
                           type="text"
                           value={settings.activeTimeWindows.join(', ')}
-                          onChange={(e) => setSettings({ ...settings, activeTimeWindows: e.target.value.split(',').map(s => s.trim()).filter(Boolean) })}
-                          placeholder="Almoço 12:00-13:30, Jantar 19:30-21:00"
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-white outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500 transition-colors"
+                          onChange={(e) =>
+                            setSettings({
+                              ...settings,
+                              activeTimeWindows: e.target.value
+                                .split(',')
+                                .map((s) => s.trim())
+                                .filter(Boolean),
+                            })
+                          }
+                          placeholder="Almoço (12:00 - 14:30), Jantar (19:30 - 22:30), Ceia (00:00 - 03:00)"
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-white outline-none focus:border-orange-500 transition-colors"
                         />
                       </div>
                     </div>
@@ -269,23 +584,30 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
 
           {activeTab === 'keys' && canEditSettings && (
             <section className="space-y-6">
+              {/* Formulário de Criação Rápida */}
               <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
-                <h3 className="text-sm font-bold uppercase tracking-wider text-slate-900 dark:text-white mb-3">Gerar Nova Chave</h3>
+                <h3 className="text-sm font-bold uppercase tracking-wider text-slate-900 dark:text-white mb-3">
+                  Gerar Nova Chave de Acesso
+                </h3>
                 <form onSubmit={handleCreateKey} className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">Nome / Identificador</label>
+                      <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                        Nome / Identificador
+                      </label>
                       <input
                         type="text"
                         required
                         value={newKeyName}
                         onChange={(e) => setNewKeyName(e.target.value)}
-                        placeholder="Ex: Cozinha Principal"
+                        placeholder="Ex: Cozinha Principal / Estafeta João"
                         className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white outline-none focus:border-orange-500"
                       />
                     </div>
                     <div>
-                      <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">Perfil (Role)</label>
+                      <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                        Perfil / Papel (Role)
+                      </label>
                       <select
                         value={newKeyRole}
                         onChange={(e) => setNewKeyRole(e.target.value as UserRole)}
@@ -300,7 +622,9 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   </div>
                   <div className="flex items-end gap-2">
                     <div className="flex-1">
-                      <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">Chave Personalizada</label>
+                      <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                        Chave Personalizada
+                      </label>
                       <input
                         type="text"
                         required
@@ -329,49 +653,129 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 </form>
               </div>
 
+              {/* Lista de Chaves Ativas (Com Super Admin Mestre Protegido no Topo) */}
               <div>
-                <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">Chaves Ativas</h3>
-                <div className="space-y-2">
-                  {users.filter(u => u.id !== 'super_admin_root').map(u => (
-                    <div key={u.id} className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl border transition-colors ${u.isActive ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800' : 'bg-slate-50 dark:bg-slate-800/40 border-slate-100 dark:border-slate-800 opacity-60'}`}>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-xs text-slate-900 dark:text-white truncate">{u.name}</span>
-                          <span className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-[9px] font-black uppercase rounded-md">
-                            {u.role}
-                          </span>
+                <div className="flex items-center justify-between mb-3">
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Chaves Ativas do Sistema ({fullUserList.length})
+                  </h3>
+                  <span className="text-[10px] text-slate-400">
+                    Chave Mestra e Sessão Atual protegidas contra desativação
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {fullUserList.map((u) => {
+                    const isMaster =
+                      u.accessKey === SUPER_ADMIN_ACCESS_KEY || u.id === 'super_admin_root';
+                    const isCurrent =
+                      user?.accessKey === u.accessKey || user?.id === u.id;
+                    const isProtected = isMaster || isCurrent;
+
+                    return (
+                      <div
+                        key={u.id}
+                        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl border transition-all ${
+                          isMaster
+                            ? 'bg-amber-50/50 dark:bg-amber-950/20 border-amber-300 dark:border-amber-700/60 shadow-xs'
+                            : u.isActive
+                            ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+                            : 'bg-slate-50 dark:bg-slate-800/40 border-slate-100 dark:border-slate-800 opacity-60'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-xs text-slate-900 dark:text-white truncate">
+                              {u.name}
+                            </span>
+
+                            {/* Badge do Papel */}
+                            <span
+                              className={`px-2 py-0.5 text-[9px] font-black uppercase rounded-md ${
+                                u.role === 'super_admin'
+                                  ? 'bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 font-extrabold'
+                                  : u.role === 'admin'
+                                  ? 'bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300'
+                                  : u.role === 'controller'
+                                  ? 'bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                              }`}
+                            >
+                              {u.role === 'super_admin' ? 'Super Admin' : u.role}
+                            </span>
+
+                            {/* Badge de Proteção */}
+                            {isMaster && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[9px] font-extrabold uppercase bg-amber-500 text-white shadow-2xs">
+                                <ShieldCheck className="h-3 w-3" /> CHAVE MESTRA
+                              </span>
+                            )}
+                            {!isMaster && isCurrent && (
+                              <span className="px-2 py-0.5 rounded-md text-[9px] font-extrabold uppercase bg-indigo-500 text-white">
+                                SESSÃO ATUAL
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2 mt-1.5">
+                            <span className="text-xs font-mono font-bold tracking-wider text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md">
+                              {u.accessKey}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => copyKey(u.accessKey)}
+                              className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-500 p-1 rounded-md hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-colors cursor-pointer"
+                              title="Copiar Chave"
+                            >
+                              {copiedKey === u.accessKey ? (
+                                <CheckCircle size={14} className="text-emerald-500" />
+                              ) : (
+                                <Copy size={14} />
+                              )}
+                            </button>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-1.5 mt-1">
-                          <span className="text-[10px] font-mono font-bold text-slate-500 dark:text-slate-400">{u.accessKey}</span>
-                          <button onClick={() => copyKey(u.accessKey)} className="text-indigo-500 hover:text-indigo-600 cursor-pointer p-0.5 rounded">
-                            <Copy size={12} />
-                          </button>
+
+                        {/* Botões de Ação */}
+                        <div className="flex items-center gap-2 shrink-0">
+                          {isProtected ? (
+                            <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 px-2 py-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg">
+                              Protegida
+                            </span>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleKey(u)}
+                                className={`px-2.5 py-1 text-[10px] font-bold uppercase rounded-lg cursor-pointer transition-colors ${
+                                  u.isActive
+                                    ? 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 hover:bg-amber-200'
+                                    : 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-200'
+                                }`}
+                              >
+                                {u.isActive ? 'Desativar' : 'Ativar'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteKey(u)}
+                                className="p-1.5 text-slate-400 hover:text-rose-500 dark:hover:text-rose-400 bg-slate-100 dark:bg-slate-800 rounded-lg cursor-pointer transition-colors"
+                                title="Eliminar Chave"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleKey(u)}
-                          className={`px-2.5 py-1 text-[10px] font-bold uppercase rounded-lg cursor-pointer transition-colors ${u.isActive ? 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400' : 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400'}`}
-                        >
-                          {u.isActive ? 'Desativar' : 'Ativar'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteKey(u)}
-                          className="p-1.5 text-slate-400 hover:text-rose-500 dark:hover:text-rose-400 bg-slate-100 dark:bg-slate-800 rounded-lg cursor-pointer transition-colors"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </section>
           )}
         </div>
 
+        {/* Rodapé Guardar (Apenas Aba Geral) */}
         {activeTab === 'general' && canEditSettings && (
           <div className="border-t border-slate-100 dark:border-slate-800 p-4 bg-slate-50 dark:bg-slate-900/50">
             <button
@@ -380,7 +784,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
               className="flex w-full items-center justify-center gap-2 rounded-2xl bg-orange-600 hover:bg-orange-500 px-4 py-3.5 text-sm font-bold text-white shadow-sm transition active:scale-[0.98] disabled:opacity-50 cursor-pointer"
             >
               {saving ? <Loader2 className="h-5 w-5 animate-spin" /> : <Save className="h-5 w-5" />}
-              <span>{saving ? 'A Guardar...' : 'Guardar Definições'}</span>
+              <span>{saving ? 'A Guardar...' : 'Guardar Definições de Zonas'}</span>
             </button>
           </div>
         )}

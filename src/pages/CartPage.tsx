@@ -18,7 +18,9 @@ import {
   Info,
   Clock,
   MapPin,
-  FileText
+  FileText,
+  AlertTriangle,
+  Moon
 } from 'lucide-react';
 import { AppHeader } from '../components/AppHeader';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -27,6 +29,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { useToast } from '../contexts/ToastContext';
 import { subscribeUsers } from '../services/dataService';
+import { KNOWN_LOCALITIES } from '../utils/deliveryCalculator';
 import type { AppUser } from '../types';
 import { formatEur } from '../utils/format';
 
@@ -47,6 +50,11 @@ export const CartPage: React.FC = () => {
     setDeliveryMode,
     address,
     setAddress,
+    postalCode,
+    setPostalCode,
+    localityId,
+    setLocalityId,
+    deliveryCalc,
     timeWindow,
     setTimeWindow,
     promoCodeInput,
@@ -349,24 +357,137 @@ export const CartPage: React.FC = () => {
               </div>
 
               {deliveryMode === 'delivery' && (
-                <div className="space-y-3">
+                <div className="space-y-3.5">
                   <div>
                     <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                       <MapPin className="h-3.5 w-3.5 text-orange-600 dark:text-orange-500" />
-                      <span>Morada de Entrega *</span>
+                      <span>Morada Completa (Rua, Nº, Andar) *</span>
                     </label>
                     <input
                       type="text"
                       value={address}
                       onChange={(e) => setAddress(e.target.value)}
-                      placeholder="Rua, Número, Porta, Código Postal"
-                      className="w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white outline-none focus:border-orange-500"
+                      placeholder="Ex: Rua de Santo Amaro, nº 14, 2º Dto"
+                      className="w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white outline-none focus:border-orange-500 transition-colors"
                     />
                   </div>
-                  {settings.freeDeliveryThreshold > 0 && deliveryFee > 0 && (
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                        Código Postal *
+                      </label>
+                      <input
+                        type="text"
+                        value={postalCode}
+                        onChange={(e) => {
+                          const val = e.target.value.trim();
+                          setPostalCode(val);
+                        }}
+                        placeholder="Ex: 2780-123"
+                        maxLength={8}
+                        className="tabular-nums w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-bold text-slate-900 dark:text-white outline-none focus:border-orange-500 transition-colors"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                        Localidade / Freguesia
+                      </label>
+                      <select
+                        value={localityId}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setLocalityId(val);
+                          const matched = KNOWN_LOCALITIES.find(l => l.id === val);
+                          if (matched && !postalCode) {
+                            setPostalCode(`${matched.postalCodePrefix}-000`);
+                          }
+                        }}
+                        className="w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white outline-none focus:border-orange-500 transition-colors"
+                      >
+                        <option value="">Selecione a sua localidade...</option>
+                        <optgroup label="Oeiras (Zona 1 / 2)">
+                          {KNOWN_LOCALITIES.filter(l => l.concelho === 'Oeiras').map(l => (
+                            <option key={l.id} value={l.id}>{l.name} ({l.postalCodePrefix})</option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="Cascais (Zona 1 / 2 / 3)">
+                          {KNOWN_LOCALITIES.filter(l => l.concelho === 'Cascais').map(l => (
+                            <option key={l.id} value={l.id}>{l.name} ({l.postalCodePrefix})</option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="Lisboa (Zona 3)">
+                          {KNOWN_LOCALITIES.filter(l => l.concelho === 'Lisboa').map(l => (
+                            <option key={l.id} value={l.id}>{l.name} ({l.postalCodePrefix})</option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="Sintra, Amadora & Odivelas (Zona 2 / 3)">
+                          {KNOWN_LOCALITIES.filter(l => ['Sintra', 'Amadora', 'Odivelas'].includes(l.concelho)).map(l => (
+                            <option key={l.id} value={l.id}>{l.name} ({l.postalCodePrefix})</option>
+                          ))}
+                        </optgroup>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Cartão de Zona e Estimativa de Entrega */}
+                  {!deliveryCalc.isDeliverable ? (
+                    <div className="rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 p-3.5 text-xs text-rose-800 dark:text-rose-300 space-y-1">
+                      <div className="flex items-center gap-1.5 font-bold">
+                        <AlertTriangle className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                        <span>Fora de Raio de Entrega (&gt; 25 km)</span>
+                      </div>
+                      <p className="text-[11px] text-rose-700 dark:text-rose-400">
+                        {deliveryCalc.errorMessage || 'Sugerimos levantamento gratuito em regime Takeaway em Santo Amaro de Oeiras.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl border border-indigo-100 dark:border-indigo-900/50 bg-indigo-50/60 dark:bg-indigo-950/30 p-3.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200">
+                          <Truck className="h-4 w-4 text-orange-600 dark:text-orange-400" />
+                          <span>Partida: Santo Amaro, Oeiras</span>
+                        </div>
+                        <span className="tabular-nums text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-300">
+                          ~{deliveryCalc.estimatedDistanceKm} km • {deliveryCalc.zoneName.split('(')[0].trim()}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 pt-1 border-t border-indigo-100 dark:border-indigo-900/30">
+                        <span>Taxa de Entrega</span>
+                        <div className="flex items-center gap-2">
+                          {deliveryCalc.isNightRate && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-300">
+                              <Moon className="h-3 w-3" /> +50% Noturno
+                            </span>
+                          )}
+                          <span className="font-bold tabular-nums text-slate-900 dark:text-white">
+                            {deliveryFee === 0 ? (
+                              <span className="text-emerald-600 dark:text-emerald-400 font-extrabold">GRÁTIS</span>
+                            ) : (
+                              formatEur(deliveryFee)
+                            )}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Aviso de Encomenda Mínima na Zona */}
+                      {!deliveryCalc.minOrderReached && (
+                        <div className="mt-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 p-2 text-[11px] font-bold text-amber-800 dark:text-amber-300 flex items-start gap-1.5">
+                          <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
+                          <span>
+                            Pedido mínimo nesta zona é de {formatEur(deliveryCalc.minOrderRequired)}. Adicione mais {formatEur(deliveryCalc.minOrderDifference)} em produtos ou escolha Takeaway.
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {settings.freeDeliveryThreshold > 0 && deliveryFee > 0 && deliveryCalc.isDeliverable && (
                     <div className="rounded-2xl bg-indigo-50 dark:bg-indigo-900/20 p-3 border border-indigo-100 dark:border-indigo-800/50">
                       <p className="text-[11px] font-bold text-indigo-700 dark:text-indigo-400 text-center">
-                        Faltam {formatEur(settings.freeDeliveryThreshold - subtotalAmount)} para entrega grátis!
+                        Faltam {formatEur(Math.max(0, settings.freeDeliveryThreshold - subtotalAmount))} para entrega grátis!
                       </p>
                       <div className="mt-2 h-1.5 w-full bg-indigo-200 dark:bg-indigo-900/50 rounded-full overflow-hidden">
                         <div 
@@ -601,12 +722,20 @@ export const CartPage: React.FC = () => {
 
               <button
                 type="button"
-                disabled={submitting}
+                disabled={submitting || (deliveryMode === 'delivery' && (!deliveryCalc.isDeliverable || !deliveryCalc.minOrderReached))}
                 onClick={handleSubmitOrder}
-                className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-orange-600 hover:bg-orange-500 px-4 py-3.5 text-base font-bold text-white shadow-sm transition active:scale-[0.98] disabled:opacity-50"
+                className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-orange-600 hover:bg-orange-500 px-4 py-3.5 text-base font-bold text-white shadow-sm transition active:scale-[0.98] disabled:opacity-50 cursor-pointer"
               >
                 <CheckCircle className="h-5 w-5" />
-                <span>{submitting ? 'A registar encomenda...' : 'Pedir Agora'}</span>
+                <span>
+                  {submitting
+                    ? 'A registar encomenda...'
+                    : deliveryMode === 'delivery' && !deliveryCalc.isDeliverable
+                    ? 'Fora de Raio de Entrega'
+                    : deliveryMode === 'delivery' && !deliveryCalc.minOrderReached
+                    ? `Faltam ${formatEur(deliveryCalc.minOrderDifference)} para o Mínimo`
+                    : 'Pedir Agora'}
+                </span>
               </button>
             </section>
           </>

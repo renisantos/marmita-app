@@ -86,6 +86,13 @@ export interface MarmitaOrder {
   nif?: string;
   paymentConfirmed: boolean;
 
+  // Campos de Entrega Dinâmica por Zona (Partida: Santo Amaro, Oeiras)
+  deliveryZone?: string;
+  estimatedDistanceKm?: number;
+  deliveryPostalCode?: string;
+  deliveryLocality?: string;
+  isNightRate?: boolean;
+
   createdById: string;
   createdByRole: UserRole;
   createdAt: string;
@@ -101,11 +108,29 @@ export interface DishIconItem {
   createdAt?: string;
 }
 
+export interface DeliveryZoneConfig {
+  maxKm: number;
+  fee: number;
+  minOrder: number;
+  name: string;
+}
+
 export interface EcommerceSettings {
   deliveryFee: number;
   minOrderValue: number;
   freeDeliveryThreshold: number;
   activeTimeWindows: string[];
+
+  // Zonas de Entrega dinâmicas
+  zone1?: DeliveryZoneConfig;
+  zone2?: DeliveryZoneConfig;
+  zone3?: DeliveryZoneConfig;
+
+  // Taxa noturna (após meia-noite)
+  nightSurchargePercent?: number;
+  nightStart?: string;
+  nightEnd?: string;
+  nightSurchargeActive?: boolean;
 }
 
 export type PromoCodeType = 'percentage' | 'fixed' | 'free_delivery';
