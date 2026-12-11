@@ -403,6 +403,53 @@ export function subscribeFrequentCustomersDocs(
 }
 
 /**
+ * Identidade canónica do cliente: nome normalizado (sem acentos, minúsculas, espaços únicos).
+ * Usada para unificar registos duplicados mesmo quando o telefone está vazio.
+ */
+export function canonicalCustomerName(name?: string | null): string {
+  return String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Funde documentos `customers` duplicados (mesmo telefone, ou mesmo nome canónico com telefone em falta/igual). */
+export function mergeDuplicateCustomerDocs(docs: FrequentCustomer[]): FrequentCustomer[] {
+  const groups: FrequentCustomer[] = [];
+  for (const raw of docs) {
+    if (!raw.name) continue;
+    const phone = normalizeCustomerPhone(raw.phone);
+    const nameKey = canonicalCustomerName(raw.name);
+    const idx = groups.findIndex((g) => {
+      const gPhone = normalizeCustomerPhone(g.phone);
+      if (phone && gPhone) return phone === gPhone;
+      return canonicalCustomerName(g.name) === nameKey;
+    });
+    if (idx < 0) {
+      groups.push({ ...raw });
+      continue;
+    }
+    const g = groups[idx];
+    groups[idx] = {
+      ...g,
+      id: normalizeCustomerPhone(g.phone) ? g.id : (phone ? raw.id || g.id : g.id),
+      phone: normalizeCustomerPhone(g.phone) ? g.phone : raw.phone || g.phone,
+      clientId: g.clientId || raw.clientId,
+      ordersCount: Math.max(g.ordersCount || 0, raw.ordersCount || 0),
+      totalSpent: Math.max(g.totalSpent || 0, raw.totalSpent || 0),
+      lastAddress: g.lastAddress || raw.lastAddress,
+      lastPostalCode: g.lastPostalCode || raw.lastPostalCode,
+      lastCity: g.lastCity || raw.lastCity,
+      lastZone: g.lastZone || raw.lastZone,
+      notes: g.notes || raw.notes,
+    };
+  }
+  return groups;
+}
+
+/**
  * Combines `customers` documents and real-time `orders` synchronously, computing:
  * - total orders count and total spent across non-cancelled orders
  * - real-time open credit ("fiado") balance and open credit order count
@@ -435,7 +482,7 @@ export function buildAggregatedFrequentCustomers(
     if (cleanCid && !cleanCid.startsWith('manual_') && !cleanCid.startsWith('pos_')) {
       keyAliases.set(`cid:${cleanCid}`, canonicalKey);
     }
-    const cleanName = String(name || '').trim().toLowerCase();
+    const cleanName = canonicalCustomerName(name);
     if (cleanName) {
       keyAliases.set(`name:${cleanName}`, canonicalKey);
     }
@@ -450,7 +497,7 @@ export function buildAggregatedFrequentCustomers(
     if (cleanCid && keyAliases.has(`cid:${cleanCid}`)) {
       return keyAliases.get(`cid:${cleanCid}`) || null;
     }
-    const cleanName = String(name || '').trim().toLowerCase();
+    const cleanName = canonicalCustomerName(name);
     if (!cleanPhone && cleanName && keyAliases.has(`name:${cleanName}`)) {
       return keyAliases.get(`name:${cleanName}`) || null;
     }
@@ -465,7 +512,7 @@ export function buildAggregatedFrequentCustomers(
     return null;
   };
 
-  for (const raw of customerDocs) {
+  for (const raw of mergeDuplicateCustomerDocs(customerDocs)) {
     const key =
       raw.id ||
       buildCustomerDocId({ phone: raw.phone, clientId: raw.clientId, name: raw.name });
