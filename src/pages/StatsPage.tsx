@@ -16,6 +16,9 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { AppHeader } from '../components/AppHeader';
 import { SettingsModal } from '../components/SettingsModal';
+import { FrequentCustomersView } from '../components/FrequentCustomersView';
+import { NewManualOrderModal } from '../components/NewManualOrderModal';
+import type { FrequentCustomer } from '../utils/frequentCustomers';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { 
@@ -30,7 +33,10 @@ import { formatDateTimePt, formatEur, formatPaymentMethodLabel, isCreditOverdue 
 
 type PeriodFilter = 'today' | '7days' | 'month' | 'all';
 
-export const StatsPage: React.FC = () => {
+export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ defaultTab = 'metrics' }) => {
+  const [activeOperationalTab, setActiveOperationalTab] = useState<'metrics' | 'customers'>(defaultTab);
+  const [selectedCustomer, setSelectedCustomer] = useState<FrequentCustomer | null>(null);
+  const [isManualOrderOpen, setIsManualOrderOpen] = useState(false);
   const navigate = useNavigate();
   const { user, isController, isAdmin, isSuperAdmin } = useAuth();
   const { showToast } = useToast();
@@ -249,6 +255,7 @@ export const StatsPage: React.FC = () => {
   return (
     <>
       {isSettingsOpen && <SettingsModal onClose={() => setIsSettingsOpen(false)} />}
+      {isManualOrderOpen && <NewManualOrderModal initialCustomer={selectedCustomer} onClose={() => { setIsManualOrderOpen(false); setSelectedCustomer(null); }} />}
       
       <div className="min-h-dvh bg-slate-50 dark:bg-[#020617] pb-[calc(92px+env(safe-area-inset-bottom,0px))] transition-colors not-italic tabular-nums">
         <AppHeader
@@ -259,6 +266,42 @@ export const StatsPage: React.FC = () => {
 
         <main className="mx-auto max-w-2xl space-y-4 px-4 pt-4">
           
+          {/* Sub-separação Operacional: Métricas vs Clientes Frequentes */}
+          <div className="flex rounded-2xl bg-slate-200/80 dark:bg-slate-800 p-1 gap-1">
+            <button
+              type="button"
+              onClick={() => setActiveOperationalTab('metrics')}
+              className={`flex-1 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeOperationalTab === 'metrics'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              📊 Visão Financeira & Operação
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveOperationalTab('customers')}
+              className={`flex-1 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                activeOperationalTab === 'customers'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Users size={14} />
+              <span>Clientes Frequentes</span>
+            </button>
+          </div>
+
+          {activeOperationalTab === 'customers' ? (
+            <FrequentCustomersView
+              onSelectCustomerForOrder={(c) => {
+                setSelectedCustomer(c);
+                setIsManualOrderOpen(true);
+              }}
+            />
+          ) : (
+            <>
           {/* Seletor de Período */}
           <div className="flex rounded-2xl bg-slate-200/80 dark:bg-slate-800 p-1 gap-1">
             {(['today', '7days', 'month', 'all'] as PeriodFilter[]).map((p) => (
@@ -566,6 +609,8 @@ export const StatsPage: React.FC = () => {
                 </div>
               )}
             </section>
+          )}
+            </>
           )}
         </main>
       </div>

@@ -34,10 +34,12 @@ import { subscribeUsers } from '../services/dataService';
 import { KNOWN_LOCALITIES } from '../utils/deliveryCalculator';
 import type { AppUser } from '../types';
 import { formatEur } from '../utils/format';
+import { db } from '../services/firebase';
+import { sanitizeFirestoreData, type FrequentCustomer } from '../utils/frequentCustomers';
 
 export const CartPage: React.FC = () => {
   const navigate = useNavigate();
-  const { user, isController, canAccessOrders } = useAuth();
+  const { user, isController, canAccessOrders, isClient } = useAuth();
   const {
     items,
     savedItems,
@@ -87,6 +89,44 @@ export const CartPage: React.FC = () => {
 
   const [usersList, setUsersList] = useState<AppUser[]>([]);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  // Estados do Modo Balcão / Operador POS
+  const [posClientName, setPosClientName] = useState('');
+  const [posClientPhone, setPosClientPhone] = useState('');
+  const [posSellerName, setPosSellerName] = useState(() => user?.name || '');
+  const [frequentCustomers, setFrequentCustomers] = useState<FrequentCustomer[]>([]);
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
+
+  useEffect(() => {
+    if (!isClient && db) {
+      import('firebase/firestore').then(({ collection, getDocs }) => {
+        getDocs(collection(db!, 'customers')).then((snap) => {
+          const list: FrequentCustomer[] = [];
+          snap.forEach((d) => list.push({ id: d.id, ...d.data() } as FrequentCustomer));
+          setFrequentCustomers(list);
+        }).catch(() => undefined);
+      });
+    }
+  }, [isClient]);
+
+  const handleSelectFrequentCustomer = (c: FrequentCustomer) => {
+    setPosClientName(c.name);
+    setPosClientPhone(c.phone);
+    if (c.lastAddress) setAddress(c.lastAddress);
+    if (c.lastPostalCode) setPostalCode(c.lastPostalCode);
+    if (c.lastCity) setLocalityId(c.lastCity);
+    setShowCustomerDropdown(false);
+    setCustomerSearch('');
+  };
+
+  const filteredFrequent = useMemo(() => {
+    if (!customerSearch.trim()) return [];
+    const q = customerSearch.toLowerCase();
+    return frequentCustomers.filter((c) =>
+      c.name.toLowerCase().includes(q) || c.phone.includes(q)
+    );
+  }, [customerSearch, frequentCustomers]);
+
   const [submitting, setSubmitting] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [savedSectionOpen, setSavedSectionOpen] = useState(false);
@@ -128,7 +168,26 @@ export const CartPage: React.FC = () => {
   const handleSubmitOrder = async () => {
     setSubmitting(true);
     try {
-      const order = await submitOrder(selectableClients);
+      const posData = !isClient && posClientName.trim() ? {
+        clientName: posClientName.trim(),
+        clientPhone: posClientPhone.trim(),
+        sellerName: posSellerName.trim() || user?.name || 'Operador Balcão',
+      } : undefined;
+
+      const order = await submitOrder(selectableClients, posData);
+
+      // Atualiza clientes frequentes se for operador
+      if (posData?.clientName) {
+        void sanitizeFirestoreData({
+          clientName: posData.clientName,
+          clientPhone: posData.clientPhone,
+          address,
+          deliveryPostalCode: postalCode,
+          deliveryLocality: localityId,
+          totalAmount: order.totalAmount,
+        });
+      }
+
       showToast(`Encomenda ${order.orderCode} registada com sucesso!`, 'success');
       navigate('/orders');
     } catch (err) {
@@ -183,6 +242,103 @@ export const CartPage: React.FC = () => {
           </div>
         ) : (
           <>
+            {/* Painel Modo Balcão / Operador POS */}
+            {!isClient && (
+              <section className="rounded-3xl border-2 border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/60 dark:bg-indigo-950/20 p-4 space-y-3 shadow-sm not-italic">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Store className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                    <h3 className="text-xs font-black uppercase tracking-wider text-indigo-950 dark:text-indigo-200">
+                      Modo Balcão / Telefone (POS)
+                    </h3>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-indigo-100 dark:bg-indigo-900 text-indigo-700 dark:text-indigo-300">
+                    Operador Ativo
+                  </span>
+                </div>
+
+                {/* Autocompletar Cliente */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                      Atribuição de Cliente
+                    </span>
+                    {frequentCustomers.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowCustomerDropdown(!showCustomerDropdown)}
+                        className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                      >
+                        {showCustomerDropdown ? 'Fechar Busca' : 'Buscar Cliente Frequente 🔍'}
+                      </button>
+                    )}
+                  </div>
+
+                  {showCustomerDropdown && (
+                    <div className="relative">
+                      <input
+                        type="text"
+                        placeholder="Escreva o nome ou telemóvel do cliente..."
+                        value={customerSearch}
+                        onChange={(e) => setCustomerSearch(e.target.value)}
+                        className="w-full p-2 pl-3 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                      />
+                      {filteredFrequent.length > 0 && (
+                        <div className="absolute top-full left-0 right-0 z-30 mt-1 max-h-40 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-xl divide-y divide-slate-100 dark:divide-slate-700">
+                          {filteredFrequent.map((c) => (
+                            <div
+                              key={c.phone}
+                              onClick={() => handleSelectFrequentCustomer(c)}
+                              className="p-2 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer flex justify-between items-center text-xs"
+                            >
+                              <div>
+                                <p className="font-bold text-slate-900 dark:text-white">{c.name}</p>
+                                <p className="text-[10px] text-slate-500">{c.phone} • {c.lastAddress || 'Sem morada'}</p>
+                              </div>
+                              <span className="text-[10px] font-bold bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full">
+                                {c.ordersCount} ped.
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      placeholder="Nome do Cliente (ex: Ana Maria)"
+                      value={posClientName}
+                      onChange={(e) => setPosClientName(e.target.value)}
+                      className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Telemóvel (ex: 912345678)"
+                      value={posClientPhone}
+                      onChange={(e) => setPosClientPhone(e.target.value)}
+                      className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-semibold text-slate-900 dark:text-white"
+                    />
+                  </div>
+
+                  {/* Vendedor Responsável */}
+                  <div>
+                    <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">
+                      Vendedor / Responsável Atribuído (para cálculo de comissão)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Nome do Vendedor"
+                      value={posSellerName}
+                      onChange={(e) => setPosSellerName(e.target.value)}
+                      className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+              </section>
+            )}
+
             {/* Lista de itens no Carrinho */}
             <section className="space-y-2.5">
               {items.map((item) => {

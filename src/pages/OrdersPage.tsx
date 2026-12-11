@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle2, Clock, Search, Truck, RotateCcw, Star, ChefHat, FileText, Trash2, ShieldCheck, Check } from 'lucide-react';
+import { CheckCircle2, Clock, Search, Truck, RotateCcw, Star, ChefHat, FileText, Trash2, ShieldCheck, Check, Plus } from 'lucide-react';
 import { OpenPaymentsView } from '../components/OpenPaymentsView';
 import { OrderReceiptModal } from '../components/OrderReceiptModal';
 import { NewManualOrderModal } from '../components/NewManualOrderModal';
@@ -539,6 +539,19 @@ export const OrdersPage: React.FC = () => {
           </>
         )}
       </main>
+
+      {/* Botão de Ação '+' Flutuante na zona inferior acima da barra de navegação */}
+      {!isClient && (
+        <button
+          type="button"
+          onClick={() => setIsManualModalOpen(true)}
+          className="fixed bottom-[calc(76px+env(safe-area-inset-bottom,0px))] right-4 sm:right-6 z-30 flex items-center justify-center gap-2 py-3 px-4.5 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white shadow-xl shadow-indigo-600/35 active:scale-95 transition-all cursor-pointer border border-indigo-400/40"
+          title="Novo Pedido"
+        >
+          <Plus size={20} strokeWidth={2.5} />
+          <span className="text-xs font-black uppercase tracking-wider">Novo Pedido</span>
+        </button>
+      )}
 
       {/* Review Modal */}
       {reviewOrder && (

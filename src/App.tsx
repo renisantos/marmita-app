@@ -39,6 +39,10 @@ const AppShell: React.FC = () => {
             path="/stats"
             element={!isClient ? <StatsPage /> : <Navigate to="/menu" replace />}
           />
+          <Route
+            path="/customers"
+            element={!isClient ? <StatsPage defaultTab="customers" /> : <Navigate to="/menu" replace />}
+          />
           <Route path="*" element={<Navigate to="/menu" replace />} />
         </Routes>
         <BottomTabBar />

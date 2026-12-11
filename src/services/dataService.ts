@@ -730,7 +730,7 @@ export async function createAppUser(input: {
 }): Promise<AppUser> {
   const cleanKey = input.accessKey.trim();
   if (!isValidAccessKeyFormat(cleanKey) || cleanKey === SUPER_ADMIN_ACCESS_KEY) {
-    throw new Error('A chave deve seguir o formato MarmitaXXXXX.');
+    throw new Error('A chave deve seguir o formato MarmitaXXXXX ou MRT-XXXX-XXXX.');
   }
 
   const now = new Date().toISOString();
@@ -1018,6 +1018,7 @@ export async function createOrder(input: {
   deliveryPostalCode?: string;
   deliveryLocality?: string;
   isNightRate?: boolean;
+  controllerName?: string;
   creditDueDate?: string | null;
   creditStatus?: 'none' | 'pending_approval' | 'approved' | 'rejected';
 }): Promise<MarmitaOrder> {
@@ -1036,7 +1037,7 @@ export async function createOrder(input: {
 
   const isController = input.currentUser.role === 'controller';
   const controllerId = isController ? input.currentUser.id : null;
-  const controllerName = isController ? input.currentUser.name : null;
+  const controllerName = input.controllerName || (isController ? input.currentUser.name : null);
   const controllerCommissionRate = isController
     ? Number(input.currentUser.commissionRate || 0)
     : 0;

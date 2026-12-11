@@ -28,7 +28,11 @@ export function generateMarmitaKey(): string {
 
 export function isValidAccessKeyFormat(key: string): boolean {
   const clean = key.trim();
-  return clean === 'Admin781182' || /^Marmita\d{5}$/.test(clean);
+  return (
+    clean === 'Admin781182' ||
+    /^Marmita\d{5}$/i.test(clean) ||
+    /^MRT-[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(clean)
+  );
 }
 
 export const ROLE_LABELS: Record<UserRole, string> = {

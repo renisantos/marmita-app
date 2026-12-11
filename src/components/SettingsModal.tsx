@@ -149,13 +149,21 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   };
 
   const generateRandomKey = () => {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    let result = '';
-    for (let i = 0; i < 8; i++) {
-      if (i === 4) result += '-';
-      result += chars.charAt(Math.floor(Math.random() * chars.length));
+    // Gera chave no padrão canónico MarmitaXXXXX ou MRT-XXXX-XXXX garantindo unicidade
+    const digits = Math.floor(10000 + Math.random() * 90000);
+    const candidate = `Marmita${digits}`;
+    if (fullUserList.some((u) => u.accessKey.toLowerCase() === candidate.toLowerCase())) {
+      // Fallback para MRT se coincidir
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let r = '';
+      for (let i = 0; i < 8; i++) {
+        if (i === 4) r += '-';
+        r += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+      setNewKeyCustom(`MRT-${r}`);
+    } else {
+      setNewKeyCustom(candidate);
     }
-    setNewKeyCustom(`MRT-${result}`);
   };
 
   const handleCreateKey = async (e: React.FormEvent) => {

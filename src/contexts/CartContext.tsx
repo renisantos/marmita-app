@@ -78,7 +78,7 @@ interface CartContextValue {
   moveToCart: (item: SavedForLaterItem) => Promise<void>;
   deleteSavedItem: (id: string) => Promise<void>;
   
-  submitOrder: (clients: AppUser[]) => Promise<MarmitaOrder>;
+  submitOrder: (clients: AppUser[], posData?: { clientName?: string; clientPhone?: string; sellerName?: string; paymentConfirmed?: boolean }) => Promise<MarmitaOrder>;
 }
 
 const CartContext = createContext<CartContextValue | null>(null);
@@ -314,7 +314,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [subtotalAmount, discountAmount, deliveryFee]);
 
   const submitOrder = useCallback(
-    async (clients: AppUser[]): Promise<MarmitaOrder> => {
+    async (clients: AppUser[], posData?: { clientName?: string; clientPhone?: string; sellerName?: string; paymentConfirmed?: boolean }): Promise<MarmitaOrder> => {
       if (!user) throw new Error('Utilizador não autenticado.');
       if (items.length === 0) throw new Error('O carrinho está vazio.');
 
@@ -351,10 +351,22 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
-      const client =
-        user.role === 'controller' && selectedClientId
-          ? clients.find((c) => c.id === selectedClientId) || null
-          : null;
+      let client: AppUser | null = null;
+      if (posData?.clientName?.trim()) {
+        client = {
+          id: selectedClientId || `pos_${Date.now()}`,
+          name: posData.clientName.trim(),
+          phone: posData.clientPhone?.trim() || '',
+          role: 'user',
+          accessKey: '',
+          commissionRate: 0,
+          isActive: true,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+      } else if (user.role === 'controller' && selectedClientId) {
+        client = clients.find((c) => c.id === selectedClientId) || null;
+      }
 
       const order = await createOrder({
         items,
@@ -368,6 +380,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         paymentMethod,
         creditDueDate: paymentMethod === 'fiado' ? creditDueDate : null,
         nif,
+        controllerName: posData?.sellerName || undefined,
         subtotalAmount,
         discountAmount,
         deliveryFee,
