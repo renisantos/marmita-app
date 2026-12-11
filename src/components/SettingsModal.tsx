@@ -944,10 +944,10 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                             <button
                               type="button"
                               onClick={() => handleStartEditKey(u)}
-                              className="px-2.5 py-1 text-[10px] font-bold uppercase rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 flex items-center gap-1 transition-colors cursor-pointer"
-                              title="Editar nome, papel ou chave"
+                              className="px-2.5 py-1.5 text-xs font-bold uppercase rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5 transition-all cursor-pointer border border-indigo-200/60 dark:border-indigo-800/60 shadow-2xs"
+                              title="Editar Nome, Papel ou Chave"
                             >
-                              <Pencil size={11} />
+                              <Pencil size={12} strokeWidth={2.2} />
                               <span>Editar</span>
                             </button>
                           )}

@@ -62,6 +62,85 @@ export function normalizeCustomerPhone(phone?: string | null): string {
   return String(phone || '').replace(/\D/g, '');
 }
 
+export function canonicalCustomerName(name?: string | null): string {
+  return String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function normalizeCanonicalAddress(address?: string | null): string {
+  return String(address || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Avalia de forma canónica se dois registos (documento de cliente ou pedido)
+ * pertencem à mesma pessoa física, unificando com segurança casos onde o telefone está vazio.
+ */
+export function areSameCustomer(
+  a: {
+    phone?: string | null;
+    clientId?: string | null;
+    name?: string | null;
+    address?: string | null;
+    lastAddress?: string | null;
+  },
+  b: {
+    phone?: string | null;
+    clientId?: string | null;
+    name?: string | null;
+    address?: string | null;
+    lastAddress?: string | null;
+  }
+): boolean {
+  const phoneA = normalizeCustomerPhone(a.phone);
+  const phoneB = normalizeCustomerPhone(b.phone);
+
+  // 1. Se ambos têm telefone, unifica se forem iguais
+  if (phoneA && phoneB) {
+    return phoneA === phoneB;
+  }
+
+  // Se ambos têm telefones diferentes e não-vazios, não são o mesmo cliente
+  if (phoneA && phoneB && phoneA !== phoneB) {
+    return false;
+  }
+
+  const cidA = String(a.clientId || '').trim();
+  const cidB = String(b.clientId || '').trim();
+  const hasRealCidA = Boolean(cidA) && !cidA.startsWith('manual_') && !cidA.startsWith('pos_');
+  const hasRealCidB = Boolean(cidB) && !cidB.startsWith('manual_') && !cidB.startsWith('pos_');
+
+  // 2. Se ambos têm clientId de conta real no sistema e coincidem
+  if (hasRealCidA && hasRealCidB && cidA === cidB) {
+    return true;
+  }
+
+  const nameA = canonicalCustomerName(a.name);
+  const nameB = canonicalCustomerName(b.name);
+
+  // 3. Se os nomes canónicos coincidem
+  if (nameA && nameB && nameA === nameB) {
+    const addrA = normalizeCanonicalAddress(a.address || a.lastAddress);
+    const addrB = normalizeCanonicalAddress(b.address || b.lastAddress);
+
+    // Se nenhuma morada foi indicada, ou se uma morada está vazia, ou se coincidem
+    if (!addrA || !addrB || addrA === addrB || addrA.includes(addrB) || addrB.includes(addrA)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export function buildCustomerDocId(input: {
   phone?: string | null;
   clientId?: string | null;
@@ -105,50 +184,11 @@ function toTimestampMillis(val?: Timestamp | string | null): number {
  * por identidade normalizada (telefone, clientId ou nome normalizado).
  */
 export function findMatchingFrequentCustomer(
-  order: Pick<MarmitaOrder, 'clientPhone' | 'clientId' | 'clientName'>,
+  order: Pick<MarmitaOrder, 'clientPhone' | 'clientId' | 'clientName'> & { address?: string | null },
   customerDocs: FrequentCustomer[]
 ): FrequentCustomer | null {
   if (!customerDocs || customerDocs.length === 0) return null;
-
-  const orderDocId = buildCustomerDocId({
-    phone: order.clientPhone,
-    clientId: order.clientId,
-    name: order.clientName,
-  });
-  const cleanOrderPhone = normalizeCustomerPhone(order.clientPhone);
-  const cleanOrderCid = String(order.clientId || '').trim();
-  const hasRealCid =
-    Boolean(cleanOrderCid) &&
-    !cleanOrderCid.startsWith('manual_') &&
-    !cleanOrderCid.startsWith('pos_');
-  const cleanOrderName = String(order.clientName || '').trim().toLowerCase();
-
-  for (const cust of customerDocs) {
-    const custDocId =
-      cust.id ||
-      buildCustomerDocId({
-        phone: cust.phone,
-        clientId: cust.clientId,
-        name: cust.name,
-      });
-    if (orderDocId && custDocId === orderDocId) {
-      return cust;
-    }
-    const custPhone = normalizeCustomerPhone(cust.phone);
-    if (cleanOrderPhone && custPhone && cleanOrderPhone === custPhone) {
-      return cust;
-    }
-    if (hasRealCid && cust.clientId && cleanOrderCid === String(cust.clientId).trim()) {
-      return cust;
-    }
-    if (cleanOrderName && String(cust.name || '').trim().toLowerCase() === cleanOrderName) {
-      if (!cleanOrderPhone || !custPhone || cleanOrderPhone === custPhone) {
-        return cust;
-      }
-    }
-  }
-
-  return null;
+  return customerDocs.find((c) => areSameCustomer(c, order)) || null;
 }
 
 /**
@@ -172,11 +212,29 @@ export async function upsertFrequentCustomerFromOrder(
     return null;
   }
 
-  const docId = buildCustomerDocId({
-    phone: order.clientPhone,
-    clientId: order.clientId,
-    name: cleanName,
-  });
+  let targetDocId = '';
+  if (isFirebaseConfigured && db) {
+    try {
+      const snap = await getDocs(collection(db, 'customers'));
+      const matching = snap.docs.find((d) =>
+        areSameCustomer({ id: d.id, ...(d.data() as FrequentCustomer) }, order)
+      );
+      if (matching) {
+        targetDocId = matching.id;
+      }
+    } catch {
+      // fallback
+    }
+  }
+
+  const docId =
+    targetDocId ||
+    buildCustomerDocId({
+      phone: order.clientPhone,
+      clientId: order.clientId,
+      name: cleanName,
+    });
+
   if (!docId) {
     if (options?.strict) throw new Error('Não foi possível identificar o cliente do pedido.');
     return null;
@@ -402,31 +460,12 @@ export function subscribeFrequentCustomersDocs(
   return () => undefined;
 }
 
-/**
- * Identidade canónica do cliente: nome normalizado (sem acentos, minúsculas, espaços únicos).
- * Usada para unificar registos duplicados mesmo quando o telefone está vazio.
- */
-export function canonicalCustomerName(name?: string | null): string {
-  return String(name || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-/** Funde documentos `customers` duplicados (mesmo telefone, ou mesmo nome canónico com telefone em falta/igual). */
+/** Funde documentos `customers` duplicados garantindo chave canónica e unificação mesmo sem telefone. */
 export function mergeDuplicateCustomerDocs(docs: FrequentCustomer[]): FrequentCustomer[] {
   const groups: FrequentCustomer[] = [];
   for (const raw of docs) {
     if (!raw.name) continue;
-    const phone = normalizeCustomerPhone(raw.phone);
-    const nameKey = canonicalCustomerName(raw.name);
-    const idx = groups.findIndex((g) => {
-      const gPhone = normalizeCustomerPhone(g.phone);
-      if (phone && gPhone) return phone === gPhone;
-      return canonicalCustomerName(g.name) === nameKey;
-    });
+    const idx = groups.findIndex((g) => areSameCustomer(g, raw));
     if (idx < 0) {
       groups.push({ ...raw });
       continue;
@@ -434,27 +473,35 @@ export function mergeDuplicateCustomerDocs(docs: FrequentCustomer[]): FrequentCu
     const g = groups[idx];
     groups[idx] = {
       ...g,
-      id: normalizeCustomerPhone(g.phone) ? g.id : (phone ? raw.id || g.id : g.id),
-      phone: normalizeCustomerPhone(g.phone) ? g.phone : raw.phone || g.phone,
+      id: g.id || raw.id,
+      phone: g.phone || raw.phone,
       clientId: g.clientId || raw.clientId,
       ordersCount: Math.max(g.ordersCount || 0, raw.ordersCount || 0),
       totalSpent: Math.max(g.totalSpent || 0, raw.totalSpent || 0),
+      openCreditAmount: Math.max(g.openCreditAmount || 0, raw.openCreditAmount || 0),
+      openCreditOrdersCount: Math.max(g.openCreditOrdersCount || 0, raw.openCreditOrdersCount || 0),
+      overdueCreditAmount: Math.max(g.overdueCreditAmount || 0, raw.overdueCreditAmount || 0),
+      overdueCreditOrdersCount: Math.max(g.overdueCreditOrdersCount || 0, raw.overdueCreditOrdersCount || 0),
+      hasOpenCredit: Boolean(g.hasOpenCredit || raw.hasOpenCredit),
       lastAddress: g.lastAddress || raw.lastAddress,
       lastPostalCode: g.lastPostalCode || raw.lastPostalCode,
       lastCity: g.lastCity || raw.lastCity,
       lastZone: g.lastZone || raw.lastZone,
-      notes: g.notes || raw.notes,
+      notes: [g.notes, raw.notes]
+        .filter(Boolean)
+        .filter((v, i, arr) => arr.indexOf(v) === i)
+        .join(" • "),
     };
   }
   return groups;
 }
 
 /**
- * Combines `customers` documents and real-time `orders` synchronously, computing:
- * - total orders count and total spent across non-cancelled orders
- * - real-time open credit ("fiado") balance and open credit order count
- * - overdue credit amount and count
- * - automatic inclusion of any customer with an order or open credit ("fiado")
+ * Combina `customers` e encomendas reais em tempo real, calculando de forma estrita e unificada:
+ * - total de pedidos e valor gasto consolidado
+ * - saldo em aberto ("fiado") e contagem de dívidas
+ * - valores vencidos
+ * - inclusão imediata e sem duplicações por identidade canónica
  */
 export function buildAggregatedFrequentCustomers(
   customerDocs: FrequentCustomer[],
@@ -471,54 +518,41 @@ export function buildAggregatedFrequentCustomers(
     latestOrderMs: number;
   }
 
-  const byKey = new Map<string, MutableEntry>();
-  const keyAliases = new Map<string, string>();
+  const entries: MutableEntry[] = [];
 
-  const registerAliases = (canonicalKey: string, phone?: string, clientId?: string, name?: string) => {
-    keyAliases.set(canonicalKey, canonicalKey);
-    const cleanPhone = normalizeCustomerPhone(phone);
-    if (cleanPhone) keyAliases.set(`phone:${cleanPhone}`, canonicalKey);
-    const cleanCid = String(clientId || '').trim();
-    if (cleanCid && !cleanCid.startsWith('manual_') && !cleanCid.startsWith('pos_')) {
-      keyAliases.set(`cid:${cleanCid}`, canonicalKey);
-    }
-    const cleanName = canonicalCustomerName(name);
-    if (cleanName) {
-      keyAliases.set(`name:${cleanName}`, canonicalKey);
-    }
-  };
-
-  const resolveExistingKey = (phone?: string, clientId?: string, name?: string): string | null => {
-    const cleanPhone = normalizeCustomerPhone(phone);
-    if (cleanPhone && keyAliases.has(`phone:${cleanPhone}`)) {
-      return keyAliases.get(`phone:${cleanPhone}`) || null;
-    }
-    const cleanCid = String(clientId || '').trim();
-    if (cleanCid && keyAliases.has(`cid:${cleanCid}`)) {
-      return keyAliases.get(`cid:${cleanCid}`) || null;
-    }
-    const cleanName = canonicalCustomerName(name);
-    if (!cleanPhone && cleanName && keyAliases.has(`name:${cleanName}`)) {
-      return keyAliases.get(`name:${cleanName}`) || null;
-    }
-    if (cleanPhone && cleanName && keyAliases.has(`name:${cleanName}`)) {
-      // Merge unphoned customer entry with phoned order of the exact same name
-      const existingByNameKey = keyAliases.get(`name:${cleanName}`)!;
-      const existingEntry = byKey.get(existingByNameKey);
-      if (existingEntry && !normalizeCustomerPhone(existingEntry.doc.phone)) {
-        return existingByNameKey;
-      }
-    }
-    return null;
+  const findEntry = (input: {
+    phone?: string | null;
+    clientId?: string | null;
+    name?: string | null;
+    address?: string | null;
+    lastAddress?: string | null;
+  }): MutableEntry | undefined => {
+    return entries.find((e) => areSameCustomer(e.doc, input));
   };
 
   for (const raw of mergeDuplicateCustomerDocs(customerDocs)) {
-    const key =
-      raw.id ||
-      buildCustomerDocId({ phone: raw.phone, clientId: raw.clientId, name: raw.name });
-    if (!key || !raw.name) continue;
-    byKey.set(key, {
-      doc: { ...raw, id: raw.id || key },
+    if (!raw.name) continue;
+    const existing = findEntry(raw);
+    if (existing) {
+      existing.doc = {
+        ...existing.doc,
+        id: existing.doc.id || raw.id,
+        phone: existing.doc.phone || raw.phone,
+        clientId: existing.doc.clientId || raw.clientId,
+        lastAddress: existing.doc.lastAddress || raw.lastAddress,
+        lastPostalCode: existing.doc.lastPostalCode || raw.lastPostalCode,
+        lastCity: existing.doc.lastCity || raw.lastCity,
+        lastZone: existing.doc.lastZone || raw.lastZone,
+        notes: [existing.doc.notes, raw.notes]
+          .filter(Boolean)
+          .filter((v, i, arr) => arr.indexOf(v) === i)
+          .join(" • "),
+      };
+      continue;
+    }
+
+    entries.push({
+      doc: { ...raw },
       computedOrdersCount: 0,
       computedTotalSpent: 0,
       openCreditAmount: 0,
@@ -527,34 +561,38 @@ export function buildAggregatedFrequentCustomers(
       overdueCreditOrdersCount: 0,
       latestOrderMs: toTimestampMillis(raw.lastOrderAt),
     });
-    registerAliases(key, raw.phone, raw.clientId, raw.name);
   }
 
   for (const order of orders) {
-    if (!order.clientName || order.status === 'cancelado') continue;
+    if (!order.clientName || order.status === "cancelado") continue;
 
-    let targetKey = resolveExistingKey(order.clientPhone, order.clientId, order.clientName);
-    if (!targetKey) {
-      targetKey = buildCustomerDocId({
+    let entry = findEntry({
+      phone: order.clientPhone,
+      clientId: order.clientId,
+      name: order.clientName,
+      address: order.address,
+    });
+
+    if (!entry) {
+      const docId = buildCustomerDocId({
         phone: order.clientPhone,
         clientId: order.clientId,
         name: order.clientName,
       });
-      if (!targetKey) continue;
-      byKey.set(targetKey, {
+      entry = {
         doc: {
-          id: targetKey,
+          id: docId,
           clientId: order.clientId,
           name: order.clientName.trim(),
-          phone: normalizeCustomerPhone(order.clientPhone) || (order.clientPhone || '').trim(),
+          phone: normalizeCustomerPhone(order.clientPhone) || (order.clientPhone || "").trim(),
           ordersCount: 0,
           totalSpent: 0,
           lastOrderAt: order.createdAt || null,
-          lastAddress: order.address || '',
-          lastPostalCode: order.deliveryPostalCode || '',
-          lastCity: order.deliveryLocality || '',
-          lastZone: order.deliveryZone ? normalizeDeliveryZone(order.deliveryZone) : '',
-          notes: '',
+          lastAddress: order.address || "",
+          lastPostalCode: order.deliveryPostalCode || "",
+          lastCity: order.deliveryLocality || "",
+          lastZone: order.deliveryZone ? normalizeDeliveryZone(order.deliveryZone) : "",
+          notes: "",
         },
         computedOrdersCount: 0,
         computedTotalSpent: 0,
@@ -563,20 +601,23 @@ export function buildAggregatedFrequentCustomers(
         overdueCreditAmount: 0,
         overdueCreditOrdersCount: 0,
         latestOrderMs: 0,
-      });
+      };
+      entries.push(entry);
     }
 
-    const entry = byKey.get(targetKey);
-    if (!entry) continue;
-
-    registerAliases(targetKey, order.clientPhone || entry.doc.phone, order.clientId || entry.doc.clientId, order.clientName || entry.doc.name);
-
+    // Consolidação exata sem duplicar pedidos
     entry.computedOrdersCount += 1;
-    entry.computedTotalSpent = Number((entry.computedTotalSpent + Number(order.totalAmount || 0)).toFixed(2));
+    entry.computedTotalSpent = Number(
+      (entry.computedTotalSpent + Number(order.totalAmount || 0)).toFixed(2)
+    );
 
     if (!entry.doc.phone && order.clientPhone) {
       entry.doc.phone = normalizeCustomerPhone(order.clientPhone) || order.clientPhone.trim();
     }
+    if (!entry.doc.clientId && order.clientId) {
+      entry.doc.clientId = order.clientId;
+    }
+
     const orderMs = new Date(order.createdAt || 0).getTime();
     if (!Number.isNaN(orderMs) && orderMs >= entry.latestOrderMs) {
       entry.latestOrderMs = orderMs;
@@ -585,14 +626,9 @@ export function buildAggregatedFrequentCustomers(
       if (order.deliveryLocality) entry.doc.lastCity = order.deliveryLocality;
       if (order.deliveryZone) entry.doc.lastZone = normalizeDeliveryZone(order.deliveryZone);
       entry.doc.lastOrderAt = order.createdAt;
-    } else {
-      if (!entry.doc.lastAddress && order.address) entry.doc.lastAddress = order.address;
-      if (!entry.doc.lastPostalCode && order.deliveryPostalCode) entry.doc.lastPostalCode = order.deliveryPostalCode;
-      if (!entry.doc.lastCity && order.deliveryLocality) entry.doc.lastCity = order.deliveryLocality;
-      if (!entry.doc.lastZone && order.deliveryZone) entry.doc.lastZone = normalizeDeliveryZone(order.deliveryZone);
     }
 
-    // Somatório em tempo real do saldo em aberto a crédito ("fiado") ainda não liquidado
+    // Consolidação precisa do saldo a crédito ("fiado")
     if (isOrderOpenCredit(order)) {
       const openVal = getOrderOpenAmount(order);
       if (openVal > 0) {
@@ -606,44 +642,39 @@ export function buildAggregatedFrequentCustomers(
     }
   }
 
-  return Array.from(byKey.values())
-    .map((entry) => {
-      const ordersCount =
-        entry.computedOrdersCount > 0
-          ? entry.computedOrdersCount
-          : Number(entry.doc.ordersCount || 0);
-      const totalSpent =
-        entry.computedOrdersCount > 0
-          ? entry.computedTotalSpent
-          : Number(entry.doc.totalSpent || 0);
+  return entries.map((entry) => {
+    const ordersCount =
+      entry.computedOrdersCount > 0 ? entry.computedOrdersCount : (entry.doc.ordersCount || 0);
+    const totalSpent =
+      entry.computedOrdersCount > 0 ? entry.computedTotalSpent : (entry.doc.totalSpent || 0);
+    const hasOpenCredit = entry.openCreditAmount > 0;
 
-      return {
-        ...entry.doc,
-        ordersCount,
-        totalSpent,
-        openCreditAmount: entry.openCreditAmount,
-        openCreditOrdersCount: entry.openCreditOrdersCount,
-        overdueCreditAmount: entry.overdueCreditAmount,
-        overdueCreditOrdersCount: entry.overdueCreditOrdersCount,
-        hasOpenCredit: entry.openCreditAmount > 0,
-      };
-    })
-    .sort((a, b) => {
-      // Clientes com saldo fiado em aberto primeiro para visibilidade operacional imediata, depois por nº de pedidos
-      const aOpen = a.openCreditAmount || 0;
-      const bOpen = b.openCreditAmount || 0;
-      if (bOpen !== aOpen) return bOpen - aOpen;
-      return (b.ordersCount || 0) - (a.ordersCount || 0);
-    });
+    return {
+      ...entry.doc,
+      ordersCount,
+      totalSpent,
+      openCreditAmount: entry.openCreditAmount,
+      openCreditOrdersCount: entry.openCreditOrdersCount,
+      overdueCreditAmount: entry.overdueCreditAmount,
+      overdueCreditOrdersCount: entry.overdueCreditOrdersCount,
+      hasOpenCredit,
+    };
+  }).sort((a, b) => {
+    // Clientes com saldo fiado em aberto primeiro para visibilidade operacional imediata, depois por nº de pedidos
+    const aOpen = a.openCreditAmount || 0;
+    const bOpen = b.openCreditAmount || 0;
+    if (bOpen !== aOpen) return bOpen - aOpen;
+    return (b.ordersCount || 0) - (a.ordersCount || 0);
+  });
 }
 
 export const aggregateFrequentCustomers = async (orders: MarmitaOrder[]): Promise<FrequentCustomer[]> => {
   const customerDocs: FrequentCustomer[] = [];
   if (db) {
     try {
-      const snap = await getDocs(collection(db, 'customers'));
+      const snap = await getDocs(collection(db, "customers"));
       snap.forEach((d) => {
-        customerDocs.push({ id: d.id, ...(d.data() as Omit<FrequentCustomer, 'id'>) });
+        customerDocs.push({ id: d.id, ...(d.data() as Omit<FrequentCustomer, "id">) });
       });
     } catch {
       customerDocs.push(...readLocalCustomers());
