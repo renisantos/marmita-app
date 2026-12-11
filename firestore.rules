@@ -297,10 +297,13 @@ service cloud.firestore {
         )
       );
 
-      allow delete: if (
-        hasRole('super_admin')
-        || (hasRole('admin') && resource.data.role != 'super_admin' && resource.data.userId != 'super_admin_root')
-      ) && accessKey != 'Admin781182';
+      allow delete: if hasRole('super_admin')
+        || (
+          hasRole('admin')
+          && resource.data.role != 'super_admin'
+          && resource.data.userId != 'super_admin_root'
+          && accessKey != 'Admin781182'
+        );
     }
 
     // ------------------------------------------------------------------------
@@ -333,7 +336,7 @@ service cloud.firestore {
       );
 
       allow update: if isValidUser(request.resource.data, userId)
-        && areImmutableFieldsUnchanged(['id', 'accessKey', 'createdAt'])
+        && areImmutableFieldsUnchanged(['id', 'createdAt'])
         && (
           hasRole('super_admin')
           || (

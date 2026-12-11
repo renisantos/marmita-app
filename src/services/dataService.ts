@@ -893,6 +893,149 @@ export async function updateAppUser(
   return updatedUser;
 }
 
+export async function updateAppUserKey(params: {
+  userId: string;
+  name: string;
+  role: UserRole;
+  accessKey: string;
+  oldAccessKey: string;
+  commissionRate?: number;
+}): Promise<AppUser> {
+  const now = new Date().toISOString();
+  const cleanKey = params.accessKey.trim();
+  const cleanOldKey = params.oldAccessKey.trim();
+  const cleanName = params.name.trim();
+
+  if (!isValidAccessKeyFormat(cleanKey)) {
+    throw new Error('Formato de chave de acesso inválido. Deve ter entre 3 e 64 caracteres sem barras.');
+  }
+
+  const rate =
+    params.commissionRate !== undefined
+      ? params.commissionRate
+      : params.role === 'controller'
+        ? 12
+        : 0;
+
+  if (isFirebaseConfigured && db) {
+    await ensureActiveFirestoreSession();
+    const userRef = doc(db, 'users', params.userId);
+    const snap = await getDoc(userRef);
+    if (!snap.exists()) throw new Error('Utilizador não encontrado no sistema.');
+
+    const prev = { id: snap.id, ...(snap.data() as Omit<AppUser, 'id'>) };
+
+    // Se o código da chave mudou, verifica se a nova chave já existe
+    if (cleanKey !== cleanOldKey) {
+      const existingKeySnap = await getDoc(doc(db, 'access_keys', cleanKey));
+      if (existingKeySnap.exists()) {
+        throw new Error('Esta chave de acesso já se encontra registada para outro utilizador.');
+      }
+
+      // Cria o novo documento em access_keys
+      await setDoc(
+        doc(db, 'access_keys', cleanKey),
+        sanitizeFirestoreData({
+          userId: params.userId,
+          role: params.role,
+          isActive: prev.isActive,
+          updatedAt: now,
+        })
+      );
+
+      // Elimina a chave antiga para evitar chaves órfãs
+      if (cleanOldKey) {
+        await deleteDoc(doc(db, 'access_keys', cleanOldKey)).catch((err) => {
+          console.warn('[updateAppUserKey] Falha ao eliminar chave anterior:', err);
+        });
+      }
+    } else {
+      // Mesma chave: atualiza os metadados (papel e data) em access_keys
+      await setDoc(
+        doc(db, 'access_keys', cleanKey),
+        sanitizeFirestoreData({
+          userId: params.userId,
+          role: params.role,
+          isActive: prev.isActive,
+          updatedAt: now,
+        }),
+        { merge: true }
+      );
+    }
+
+    const patch: Partial<AppUser> = {
+      name: cleanName,
+      role: params.role,
+      accessKey: cleanKey,
+      commissionRate: rate,
+      updatedAt: now,
+    };
+
+    await updateDoc(userRef, sanitizeFirestoreData(patch));
+
+    const updatedUser: AppUser = {
+      ...prev,
+      ...patch,
+    };
+
+    // Se o utilizador editado corresponder à sessão ativa atual, sincroniza a cache e o documento de sessão
+    const cached = getCachedActiveSessionUser();
+    if (cached && (cached.id === params.userId || cached.accessKey === cleanOldKey)) {
+      cacheActiveSessionUser(updatedUser);
+      if (auth?.currentUser) {
+        await setDoc(
+          doc(db, 'sessions', auth.currentUser.uid),
+          sanitizeFirestoreData({
+            userId: updatedUser.id,
+            role: updatedUser.role,
+            accessKey: cleanKey,
+            isActive: updatedUser.isActive,
+            updatedAt: now,
+          }),
+          { merge: true }
+        ).catch(() => undefined);
+      }
+    }
+
+    return updatedUser;
+  }
+
+  // Fallback para modo local (sem Firebase ativo)
+  ensureLocalSeeded();
+  const users = readJson<AppUser[]>(LS_KEYS.users, SEED_USERS);
+
+  if (
+    cleanKey !== cleanOldKey &&
+    users.some((u) => u.id !== params.userId && u.accessKey.toLowerCase() === cleanKey.toLowerCase())
+  ) {
+    throw new Error('Esta chave de acesso já existe no sistema.');
+  }
+
+  let updatedUser: AppUser | null = null;
+  const next = users.map((u) => {
+    if (u.id !== params.userId) return u;
+    updatedUser = {
+      ...u,
+      name: cleanName,
+      role: params.role,
+      accessKey: cleanKey,
+      commissionRate: rate,
+      updatedAt: now,
+    };
+    return updatedUser;
+  });
+
+  if (!updatedUser) throw new Error('Utilizador não encontrado.');
+  writeJson(LS_KEYS.users, next);
+
+  const cached = getCachedActiveSessionUser();
+  if (cached && (cached.id === params.userId || cached.accessKey === cleanOldKey)) {
+    cacheActiveSessionUser(updatedUser);
+  }
+
+  return updatedUser;
+}
+
 // ---------------------------------------------------------------------------
 // Códigos Promocionais (Promo Codes)
 // ---------------------------------------------------------------------------

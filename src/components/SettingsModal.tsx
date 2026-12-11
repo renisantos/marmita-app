@@ -11,7 +11,10 @@ import {
   Trash2,
   Truck,
   ShieldCheck,
-  CheckCircle
+  CheckCircle,
+  Pencil,
+  AlertTriangle,
+  Sparkles
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -23,10 +26,12 @@ import {
   createAppUser,
   updateAppUser,
   deleteAppUser,
+  updateAppUserKey,
   DEFAULT_ECOMMERCE_SETTINGS,
 } from '../services/dataService';
 import { SUPER_ADMIN_ACCESS_KEY } from '../services/seedData';
 import type { EcommerceSettings, AppUser, UserRole } from '../types';
+import { generateMarmitaKey, isValidAccessKeyFormat } from '../utils/format';
 
 export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const handleSafeClose = () => {
@@ -59,6 +64,14 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const [newKeyRole, setNewKeyRole] = useState<UserRole>('user');
   const [newKeyCustom, setNewKeyCustom] = useState('');
   const [submittingKey, setSubmittingKey] = useState(false);
+
+  // Edição de Chaves Existentes (Super Admin)
+  const [editingUser, setEditingUser] = useState<AppUser | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editRole, setEditRole] = useState<UserRole>('user');
+  const [editKey, setEditKey] = useState('');
+  const [isEditSaving, setIsEditSaving] = useState(false);
+  const [confirmMasterEdit, setConfirmMasterEdit] = useState(false);
 
   useEffect(() => {
     if (canEditSettings) {
@@ -205,6 +218,86 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
       showToast(err instanceof Error ? err.message : 'Erro ao criar chave.', 'error');
     } finally {
       setSubmittingKey(false);
+    }
+  };
+
+  const handleStartEditKey = (u: AppUser) => {
+    setEditingUser(u);
+    setEditName(u.name);
+    setEditRole(u.role);
+    setEditKey(u.accessKey);
+    setConfirmMasterEdit(false);
+  };
+
+  const handleCancelEditKey = () => {
+    setEditingUser(null);
+    setEditName('');
+    setEditKey('');
+    setConfirmMasterEdit(false);
+  };
+
+  const handleSaveEditKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+
+    const cleanName = editName.trim();
+    const cleanKey = editKey.trim();
+
+    if (!cleanName) {
+      showToast('O nome/identificador do utilizador é obrigatório.', 'error');
+      return;
+    }
+
+    if (!cleanKey) {
+      showToast('A chave de acesso é obrigatória.', 'error');
+      return;
+    }
+
+    if (!isValidAccessKeyFormat(cleanKey)) {
+      showToast('Formato de chave inválido. Mínimo 3 caracteres alfanuméricos sem barras.', 'error');
+      return;
+    }
+
+    const isMaster =
+      editingUser.accessKey === SUPER_ADMIN_ACCESS_KEY ||
+      editingUser.id === 'super_admin_root';
+
+    if (isMaster && !confirmMasterEdit) {
+      showToast('Deve confirmar que compreende o impacto de alterar a Chave Mestra.', 'error');
+      return;
+    }
+
+    // Validação de duplicados (exclui o próprio utilizador sendo editado)
+    const isDuplicate = fullUserList.some(
+      (u) =>
+        u.id !== editingUser.id &&
+        u.accessKey.toLowerCase() === cleanKey.toLowerCase()
+    );
+    if (isDuplicate) {
+      showToast('Esta chave de acesso já existe no sistema para outro utilizador.', 'error');
+      return;
+    }
+
+    setIsEditSaving(true);
+    try {
+      const updated = await updateAppUserKey({
+        userId: editingUser.id,
+        name: cleanName,
+        role: editRole,
+        accessKey: cleanKey,
+        oldAccessKey: editingUser.accessKey,
+        commissionRate: editRole === 'controller' ? 12 : 0,
+      });
+
+      setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+      showToast(`Chave de ${cleanName} atualizada com sucesso!`, 'success');
+      handleCancelEditKey();
+    } catch (err) {
+      console.error('[SettingsModal] Erro ao editar chave:', err);
+      const msg = err instanceof Error ? err.message : 'Erro ao atualizar chave de acesso.';
+      showToast(msg, 'error');
+    } finally {
+      setIsEditSaving(false);
     }
   };
 
@@ -847,6 +940,18 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
 
                         {/* Botões de Ação */}
                         <div className="flex items-center gap-2 shrink-0">
+                          {isSuperAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditKey(u)}
+                              className="px-2.5 py-1 text-[10px] font-bold uppercase rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 flex items-center gap-1 transition-colors cursor-pointer"
+                              title="Editar nome, papel ou chave"
+                            >
+                              <Pencil size={11} />
+                              <span>Editar</span>
+                            </button>
+                          )}
+
                           {isProtected ? (
                             <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 px-2 py-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg">
                               Protegida
@@ -898,6 +1003,148 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
           </div>
         )}
       </div>
+
+      {/* Modal de Edição de Chave Existente (Super Admin) */}
+      {editingUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200 not-italic">
+          <div className="w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Pencil size={18} className="text-indigo-600 dark:text-indigo-400" />
+                  <span>Editar Chave de Acesso</span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Modificar identificador, perfil de acesso ou código da chave
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCancelEditKey}
+                className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Alerta explícito quando se edita a Chave Mestra */}
+            {(editingUser.accessKey === SUPER_ADMIN_ACCESS_KEY || editingUser.id === "super_admin_root") && (
+              <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 dark:bg-amber-950/40 p-3.5 space-y-2 text-xs text-amber-900 dark:text-amber-200">
+                <div className="flex items-center gap-2 font-bold text-amber-800 dark:text-amber-300">
+                  <AlertTriangle size={16} className="shrink-0" />
+                  <span>Edição da Chave Mestra de Super Administrador</span>
+                </div>
+                <p className="leading-relaxed">
+                  A Chave Mestra é a âncora principal de administração da plataforma. Se alterar o código,
+                  a nova chave será imediatamente necessária para futuros inícios de sessão de Super Administrador.
+                  Esta chave nunca poderá ser desativada ou eliminada.
+                </p>
+                <label className="flex items-center gap-2 font-bold cursor-pointer pt-1 text-amber-950 dark:text-amber-100">
+                  <input
+                    type="checkbox"
+                    checked={confirmMasterEdit}
+                    onChange={(e) => setConfirmMasterEdit(e.target.checked)}
+                    className="rounded border-amber-400 text-amber-600 focus:ring-amber-500 h-4 w-4"
+                  />
+                  <span>Confirmo e compreendo o impacto de alterar a Chave Mestra.</span>
+                </label>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveEditKey} className="space-y-4">
+              {/* Nome */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Nome / Identificador
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  placeholder="Ex.: Pedro Romão, Balcão 1, Cozinha Central"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              {/* Perfil / Papel */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Perfil / Papel de Acesso
+                </label>
+                <select
+                  value={editRole}
+                  onChange={(e) => setEditRole(e.target.value as UserRole)}
+                  disabled={editingUser.id === "super_admin_root"}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
+                >
+                  <option value="super_admin">Super Admin (Acesso e Configuração Global)</option>
+                  <option value="admin">Admin (Gestão de Vendas, Ementa e Encomendas)</option>
+                  <option value="controller">Controller (Vendas, Fiado, Pagamentos e Pedidos)</option>
+                  <option value="kitchen">Cozinha (KDS de Produção)</option>
+                  <option value="courier">Estafeta (Entregas e Estado)</option>
+                  <option value="staff">Staff / Apoio</option>
+                  <option value="seller">Parceiro / Vendedor</option>
+                  <option value="user">Cliente Final</option>
+                </select>
+                {editingUser.id === "super_admin_root" && (
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    O utilizador raiz do sistema mantém obrigatoriamente o papel de Super Admin.
+                  </p>
+                )}
+              </div>
+
+              {/* Chave de Acesso */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Chave de Acesso
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setEditKey(generateMarmitaKey())}
+                    className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <Sparkles size={12} />
+                    <span>Gerar Nova Chave</span>
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  required
+                  value={editKey}
+                  onChange={(e) => setEditKey(e.target.value)}
+                  placeholder="Ex.: Marmita10203 ou Admin781182"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 font-mono text-xs font-bold tracking-wider text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">
+                  A chave deve conter entre 3 e 64 caracteres alfanuméricos sem barras.
+                </p>
+              </div>
+
+              {/* Botões do Formulário */}
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  disabled={isEditSaving}
+                  onClick={handleCancelEditKey}
+                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isEditSaving || ((editingUser.accessKey === SUPER_ADMIN_ACCESS_KEY || editingUser.id === "super_admin_root") && !confirmMasterEdit)}
+                  className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-bold text-white shadow-md shadow-indigo-600/20 transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  {isEditSaving && <Loader2 size={13} className="animate-spin" />}
+                  <span>Guardar Alterações</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
