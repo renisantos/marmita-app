@@ -42,6 +42,21 @@ import {
 
 type PeriodFilter = 'today' | '7days' | 'month' | 'all';
 
+function detectOrderDeliveryZone(deliveryZone?: string | null): 'zone1' | 'zone2' | 'zone3' | null {
+  if (!deliveryZone) return null;
+  const lower = deliveryZone.toLowerCase().trim();
+  if (lower.startsWith('zona 1') || lower.includes('zona 1') || lower === 'zone1' || lower === 'z1') {
+    return 'zone1';
+  }
+  if (lower.startsWith('zona 2') || lower.includes('zona 2') || lower === 'zone2' || lower === 'z2') {
+    return 'zone2';
+  }
+  if (lower.startsWith('zona 3') || lower.includes('zona 3') || lower === 'zone3' || lower === 'z3') {
+    return 'zone3';
+  }
+  return null;
+}
+
 export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ defaultTab = 'metrics' }) => {
   const [activeOperationalTab, setActiveOperationalTab] = useState<'metrics' | 'customers'>(defaultTab);
 
@@ -148,25 +163,25 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
 
     const ticketMedio = periodOrders.length > 0 ? totalSales / periodOrders.length : 0;
     const totalCommission = periodOrders.reduce((sum, o) => sum + o.commissionAmount, 0);
-    const totalDeliveryFees = periodOrders.reduce((sum, o) => sum + o.deliveryFee, 0);
-
-    // Discriminativo de Zonas
-    const zone1Fees = periodOrders
-      .filter((o) => (o.deliveryZone || '').includes('1'))
-      .reduce((sum, o) => sum + o.deliveryFee, 0);
-    const zone2Fees = periodOrders
-      .filter((o) => (o.deliveryZone || '').includes('2'))
-      .reduce((sum, o) => sum + o.deliveryFee, 0);
-    const zone3Fees = periodOrders
-      .filter((o) => (o.deliveryZone || '').includes('3'))
-      .reduce((sum, o) => sum + o.deliveryFee, 0);
-    const nightSurchargeFees = periodOrders
-      .filter((o) => o.isNightRate)
-      .reduce((sum, o) => sum + o.deliveryFee, 0);
-
-    // Modalidades
+    // Modalidades e Discriminativo Real de Entregas por Zona
     const deliveryOrders = periodOrders.filter((o) => o.deliveryMode === 'delivery');
     const takeawayOrders = periodOrders.filter((o) => o.deliveryMode === 'takeaway');
+
+    const totalDeliveryFees = deliveryOrders.reduce((sum, o) => sum + Number(o.deliveryFee || 0), 0);
+
+    const zone1Orders = deliveryOrders.filter((o) => detectOrderDeliveryZone(o.deliveryZone) === 'zone1');
+    const zone2Orders = deliveryOrders.filter((o) => detectOrderDeliveryZone(o.deliveryZone) === 'zone2');
+    const zone3Orders = deliveryOrders.filter((o) => detectOrderDeliveryZone(o.deliveryZone) === 'zone3');
+
+    const zone1Fees = zone1Orders.reduce((sum, o) => sum + Number(o.deliveryFee || 0), 0);
+    const zone2Fees = zone2Orders.reduce((sum, o) => sum + Number(o.deliveryFee || 0), 0);
+    const zone3Fees = zone3Orders.reduce((sum, o) => sum + Number(o.deliveryFee || 0), 0);
+
+    const nightOrders = deliveryOrders.filter((o) => Boolean(o.isNightRate));
+    const nightSurchargeFees = nightOrders.reduce(
+      (sum, o) => sum + Number(((o.deliveryFee || 0) / 3).toFixed(2)),
+      0
+    );
 
     // Métodos de Pagamento
     const paymentMethodsSummary: Record<string, { count: number; total: number }> = {};
@@ -220,9 +235,13 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
       totalCommission,
       totalDeliveryFees,
       zone1Fees,
+      zone1Count: zone1Orders.length,
       zone2Fees,
+      zone2Count: zone2Orders.length,
       zone3Fees,
+      zone3Count: zone3Orders.length,
       nightSurchargeFees,
+      nightCount: nightOrders.length,
       deliveryOrdersCount: deliveryOrders.length,
       deliveryOrdersRevenue: deliveryOrders.reduce((s, o) => s + o.totalAmount, 0),
       takeawayOrdersCount: takeawayOrders.length,
@@ -478,31 +497,64 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
           <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs space-y-3">
               <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
-                <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                  <Truck size={14} className="text-indigo-500 shrink-0" />
-                  <span>Logística (Taxas de Entrega p/ Controller)</span>
-                </h3>
-                <span className="text-xs font-extrabold text-indigo-600 dark:text-indigo-400 tabular-nums">
-                  {formatEur(metrics.totalDeliveryFees)}
-                </span>
+                <div>
+                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                    <Truck size={14} className="text-indigo-500 shrink-0" />
+                    <span>Logística (Taxas de Entrega p/ Controller)</span>
+                  </h3>
+                  <span className="text-[10px] text-slate-400 font-medium">
+                    100% das taxas revertem integralmente para o estafeta/controller
+                  </span>
+                </div>
+                <div className="text-right">
+                  <span className="text-xs font-extrabold text-indigo-600 dark:text-indigo-400 tabular-nums block">
+                    {formatEur(metrics.totalDeliveryFees)}
+                  </span>
+                  <span className="text-[9px] text-slate-400 font-bold uppercase tabular-nums">
+                    {metrics.deliveryOrdersCount} {metrics.deliveryOrdersCount === 1 ? 'entrega' : 'entregas'}
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
                 <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
-                  <span className="text-[10px] text-slate-400 font-bold block uppercase">Zona 1 (Local)</span>
-                  <span className="font-extrabold tabular-nums text-slate-900 dark:text-white">{formatEur(metrics.zone1Fees)}</span>
+                  <div className="flex items-center justify-between text-[10px] text-slate-400 font-bold uppercase">
+                    <span>Zona 1 (Local)</span>
+                    <span className="tabular-nums font-semibold">({metrics.zone1Count})</span>
+                  </div>
+                  <span className="font-extrabold tabular-nums text-slate-900 dark:text-white text-sm">
+                    {formatEur(metrics.zone1Fees)}
+                  </span>
                 </div>
+
                 <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
-                  <span className="text-[10px] text-slate-400 font-bold block uppercase">Zona 2 (Alargada)</span>
-                  <span className="font-extrabold tabular-nums text-slate-900 dark:text-white">{formatEur(metrics.zone2Fees)}</span>
+                  <div className="flex items-center justify-between text-[10px] text-slate-400 font-bold uppercase">
+                    <span>Zona 2 (Alargada)</span>
+                    <span className="tabular-nums font-semibold">({metrics.zone2Count})</span>
+                  </div>
+                  <span className="font-extrabold tabular-nums text-slate-900 dark:text-white text-sm">
+                    {formatEur(metrics.zone2Fees)}
+                  </span>
                 </div>
+
                 <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
-                  <span className="text-[10px] text-slate-400 font-bold block uppercase">Zona 3 (Extra)</span>
-                  <span className="font-extrabold tabular-nums text-slate-900 dark:text-white">{formatEur(metrics.zone3Fees)}</span>
+                  <div className="flex items-center justify-between text-[10px] text-slate-400 font-bold uppercase">
+                    <span>Zona 3 (Extra)</span>
+                    <span className="tabular-nums font-semibold">({metrics.zone3Count})</span>
+                  </div>
+                  <span className="font-extrabold tabular-nums text-slate-900 dark:text-white text-sm">
+                    {formatEur(metrics.zone3Fees)}
+                  </span>
                 </div>
+
                 <div className="p-2.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
-                  <span className="text-[10px] text-amber-700 dark:text-amber-400 font-bold block uppercase">Noturno (+50%)</span>
-                  <span className="font-extrabold tabular-nums text-amber-800 dark:text-amber-300">{formatEur(metrics.nightSurchargeFees)}</span>
+                  <div className="flex items-center justify-between text-[10px] text-amber-700 dark:text-amber-400 font-bold uppercase">
+                    <span>Noturno (+50%)</span>
+                    <span className="tabular-nums font-semibold">({metrics.nightCount})</span>
+                  </div>
+                  <span className="font-extrabold tabular-nums text-amber-800 dark:text-amber-300 text-sm">
+                    {formatEur(metrics.nightSurchargeFees)}
+                  </span>
                 </div>
               </div>
             </div>
