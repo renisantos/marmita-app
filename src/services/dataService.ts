@@ -14,6 +14,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured } from './firebase';
+import { sanitizeFirestoreData } from '../utils/firestoreSanitize';
 import { DISH_ICON_PRESETS } from '../config/dishAssets';
 import { SEED_MENU, SEED_ORDERS, SEED_USERS, SUPER_ADMIN_ACCESS_KEY } from './seedData';
 import type {
@@ -364,7 +365,7 @@ export async function getEcommerceSettings(): Promise<EcommerceSettings> {
 
 export async function saveEcommerceSettings(settings: EcommerceSettings): Promise<void> {
   if (isFirebaseConfigured && db) {
-    await setDoc(doc(db, 'settings', 'ecommerce'), settings, { merge: true });
+    await setDoc(doc(db, 'settings', 'ecommerce'), sanitizeFirestoreData(settings), { merge: true });
     return;
   }
 
@@ -571,7 +572,7 @@ export async function addSavedForLater(item: Omit<SavedForLaterItem, 'id' | 'cre
   }
 
   if (isFirebaseConfigured && db) {
-    await setDoc(doc(db, 'saved_for_later', id), payload, { merge: true });
+    await setDoc(doc(db, 'saved_for_later', id), sanitizeFirestoreData(payload), { merge: true });
   }
 }
 
@@ -628,7 +629,7 @@ export async function saveDraft(
   writeJson(LS_KEYS.drafts, drafts);
 
   if (isFirebaseConfigured && db) {
-    await setDoc(doc(db, 'drafts', userId), draft, { merge: true });
+    await setDoc(doc(db, 'drafts', userId), sanitizeFirestoreData(draft), { merge: true });
   }
   return draft;
 }
@@ -815,7 +816,7 @@ export async function addPromoCode(code: Omit<PromoCode, 'id' | 'createdAt'>): P
     const existing = await getDocs(query(collection(db, 'promo_codes'), where('code', '==', payload.code)));
     if (!existing.empty) throw new Error('Código já existe.');
     
-    const docRef = await addDoc(collection(db, 'promo_codes'), payload);
+    const docRef = await addDoc(collection(db, 'promo_codes'), sanitizeFirestoreData(payload));
     return { id: docRef.id, ...payload };
   }
 
@@ -882,7 +883,7 @@ export async function addReview(review: Omit<Review, 'id' | 'createdAt'>): Promi
   };
 
   if (isFirebaseConfigured && db) {
-    await addDoc(collection(db, 'reviews'), payload);
+    await addDoc(collection(db, 'reviews'), sanitizeFirestoreData(payload));
     return;
   }
 
@@ -1030,7 +1031,7 @@ export async function createOrder(input: {
   };
 
   if (isFirebaseConfigured && db) {
-    const docRef = await addDoc(collection(db, 'orders'), payload);
+    const docRef = await addDoc(collection(db, 'orders'), sanitizeFirestoreData(payload));
     return { id: docRef.id, ...payload };
   }
 
