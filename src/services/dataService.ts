@@ -1156,15 +1156,59 @@ export async function updateOrderStatus(
 
 export async function approveCreditOrder(order: MarmitaOrder, approver: AppUser): Promise<void> {
   const now = new Date().toISOString();
+  const approverName = approver.name?.trim() || approver.accessKey || 'Controller';
+
+  const assignedId = order.assignedControllerId || order.controllerId || (approver.role === 'controller' ? approver.id : null);
+  const assignedName = order.assignedControllerName || order.controllerName || (approver.role === 'controller' ? approver.name : null);
+
   const patch: Partial<MarmitaOrder> = {
     creditStatus: 'approved',
-    creditApprovedBy: approver.name,
+    creditApprovedBy: approverName,
     creditApprovedAt: now,
+    controllerId: assignedId,
+    controllerName: assignedName,
+    assignedControllerId: assignedId,
+    assignedControllerName: assignedName,
     updatedAt: now,
   };
 
   if (isFirebaseConfigured && db) {
-    await updateDoc(doc(db, 'orders', order.id), patch);
+    await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
+    return;
+  }
+
+  ensureLocalSeeded();
+  const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
+  const updated = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
+  writeJson(LS_KEYS.orders, updated);
+}
+
+export async function putOrderOnCredit(
+  order: MarmitaOrder,
+  creditDueDate: string,
+  user: AppUser
+): Promise<void> {
+  const now = new Date().toISOString();
+  const approverName = user.name?.trim() || user.accessKey || 'Controller';
+
+  const assignedId = order.assignedControllerId || order.controllerId || (user.role === 'controller' ? user.id : null);
+  const assignedName = order.assignedControllerName || order.controllerName || (user.role === 'controller' ? user.name : null);
+
+  const patch: Partial<MarmitaOrder> = {
+    paymentMethod: 'fiado',
+    creditStatus: 'approved',
+    creditApprovedBy: approverName,
+    creditApprovedAt: now,
+    creditDueDate: creditDueDate.trim(),
+    controllerId: assignedId,
+    controllerName: assignedName,
+    assignedControllerId: assignedId,
+    assignedControllerName: assignedName,
+    updatedAt: now,
+  };
+
+  if (isFirebaseConfigured && db) {
+    await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
     return;
   }
 

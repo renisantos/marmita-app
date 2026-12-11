@@ -10,7 +10,7 @@ import { AppHeader } from '../components/AppHeader';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { useToast } from '../contexts/ToastContext';
-import { subscribeOrders, updateOrderStatus, addReview, approveCreditOrder, settleCreditOrder, reassignOrderController, getEligibleControllersPool } from '../services/dataService';
+import { subscribeOrders, updateOrderStatus, addReview, approveCreditOrder, settleCreditOrder, putOrderOnCredit, reassignOrderController, getEligibleControllersPool } from '../services/dataService';
 import type { AppUser } from '../types';
 import type { MarmitaOrder, OrderStatus } from '../types';
 import { formatDateTimePt, formatEur, normalizeDeliveryZone, isCreditOverdue, ORDER_STATUS_META } from '../utils/format';
@@ -400,20 +400,26 @@ export const OrdersPage: React.FC = () => {
                   )}
                 </ul>
 
-                {/* Controller Atribuído & Reatribuição (Admin / Super Admin) */}
-                {(isAdmin || isSuperAdmin) && (
-                  <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    <span>Controller:</span>
-                    <strong className="text-slate-800 dark:text-slate-200">
-                      {order.assignedControllerName || order.controllerName || 'Sem atribuir'}
+                {/* Controller Atribuído */}
+                {!isClient && (
+                  <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 flex-wrap">
+                    <span className="font-semibold">Controller:</span>
+                    <strong className={`px-2 py-0.5 rounded-md text-[10px] uppercase font-bold ${
+                      order.assignedControllerName || order.controllerName
+                        ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+                        : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                    }`}>
+                      {order.assignedControllerName || order.controllerName || 'Pendente de Alocação'}
                     </strong>
-                    <button
-                      type="button"
-                      onClick={() => setReassigningOrder(order)}
-                      className="ml-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-                    >
-                      (Alterar)
-                    </button>
+                    {(isAdmin || isSuperAdmin) && (
+                      <button
+                        type="button"
+                        onClick={() => setReassigningOrder(order)}
+                        className="ml-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                      >
+                        (Alterar)
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -673,38 +679,29 @@ export const OrdersPage: React.FC = () => {
               <button
                 type="button"
                 onClick={async () => {
+                  if (!user) return;
                   if (!creditModalDate) {
                     showToast('A data de pagamento é obrigatória.', 'error');
                     return;
                   }
                   const due = new Date(creditModalDate);
                   const today = new Date();
-                  today.setHours(0,0,0,0);
+                  today.setHours(0, 0, 0, 0);
                   if (Number.isNaN(due.getTime()) || due < today) {
-                    showToast('A data não pode ser anterior a hoje.', 'error');
+                    showToast('A data de pagamento não pode ser anterior ao dia de hoje.', 'error');
                     return;
                   }
                   
                   try {
-                    const { doc, updateDoc } = await import('firebase/firestore');
-                    const { db } = await import('../services/firebase');
-                    if (db) {
-                      await updateDoc(doc(db, 'orders', creditOrderModal.id), {
-                        paymentMethod: 'fiado',
-                        creditStatus: 'approved',
-                        creditApprovedBy: user?.name,
-                        creditApprovedAt: new Date().toISOString(),
-                        creditDueDate: creditModalDate
-                      });
-                    }
-                    showToast('Pedido colocado a crédito com sucesso.', 'success');
+                    await putOrderOnCredit(creditOrderModal, creditModalDate, user);
+                    showToast('Pedido colocado a crédito ("fiado") com sucesso!', 'success');
                     setCreditOrderModal(null);
                     setCreditModalDate('');
                   } catch (e) {
-                    showToast('Erro ao atualizar.', 'error');
+                    showToast(e instanceof Error ? e.message : 'Erro ao colocar pedido a crédito.', 'error');
                   }
                 }}
-                className="flex-1 py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs shadow-sm"
+                className="flex-1 py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs shadow-sm transition-colors cursor-pointer"
               >
                 Confirmar Crédito
               </button>

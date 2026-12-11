@@ -83,6 +83,14 @@ Obrigado pela preferência!`;
               </span>
             </div>
           )}
+          {(order.assignedControllerName || order.controllerName) && (
+            <div className="flex justify-between items-center">
+              <span className="text-slate-500 dark:text-slate-400">Controller Atribuído:</span>
+              <span className="font-bold text-slate-800 dark:text-slate-200 print:text-black">
+                {order.assignedControllerName || order.controllerName}
+              </span>
+            </div>
+          )}
           <div className="flex justify-between items-center">
             <span className="text-slate-500 dark:text-slate-400">Método de Pagamento:</span>
             <span className="font-bold text-slate-900 dark:text-white print:text-black">

@@ -173,13 +173,15 @@ service cloud.firestore {
 
     function isValidOrder(data) {
       return hasOnlyAllowedFields([
-          'orderCode', 'clientId', 'clientName', 'controllerId', 'controllerName',
+          'orderCode', 'clientId', 'clientName', 'clientPhone', 'controllerId', 'controllerName',
+          'assignedControllerId', 'assignedControllerName',
           'controllerCommissionRate', 'commissionAmount', 'items',
           'subtotalAmount', 'discountAmount', 'deliveryFee',
           'totalAmount', 'debtAmount', 'paidAmount', 'status', 'notes',
           'deliveryMode', 'address', 'timeWindow', 'promoCode', 'paymentMethod',
           'nif', 'paymentConfirmed',
           'deliveryZone', 'estimatedDistanceKm', 'deliveryPostalCode', 'deliveryLocality', 'isNightRate',
+          'orderOrigin', 'creditDueDate', 'creditStatus', 'creditApprovedBy', 'creditApprovedAt', 'creditSettledAt',
           'createdById', 'createdByRole', 'createdAt', 'updatedAt', 'paidAt'
         ])
         && hasRequiredFields([
@@ -192,6 +194,7 @@ service cloud.firestore {
         && isValidString(data.orderCode, 1, 32)
         && isValidString(data.clientId, 1, 128)
         && isValidString(data.clientName, 1, 120)
+        && (!('clientPhone' in data) || data.clientPhone == null || isValidString(data.clientPhone, 0, 64))
         && (data.controllerId == null || isValidString(data.controllerId, 1, 128))
         && (data.controllerName == null || isValidString(data.controllerName, 1, 120))
         && (!('assignedControllerId' in data) || data.assignedControllerId == null || isValidString(data.assignedControllerId, 1, 128))
@@ -209,17 +212,23 @@ service cloud.firestore {
         && data.paidAmount is number
         && data.paymentConfirmed is bool
         && isValidOrderStatus(data.status)
-        && (!('notes' in data) || isValidString(data.notes, 0, 500))
-        && (!('deliveryZone' in data) || isValidString(data.deliveryZone, 0, 100))
+        && (!('notes' in data) || data.notes == null || isValidString(data.notes, 0, 500))
+        && (!('deliveryZone' in data) || data.deliveryZone == null || isValidString(data.deliveryZone, 0, 100))
         && (!('estimatedDistanceKm' in data) || data.estimatedDistanceKm is number)
-        && (!('deliveryPostalCode' in data) || isValidString(data.deliveryPostalCode, 0, 32))
-        && (!('deliveryLocality' in data) || isValidString(data.deliveryLocality, 0, 120))
+        && (!('deliveryPostalCode' in data) || data.deliveryPostalCode == null || isValidString(data.deliveryPostalCode, 0, 32))
+        && (!('deliveryLocality' in data) || data.deliveryLocality == null || isValidString(data.deliveryLocality, 0, 120))
         && (!('isNightRate' in data) || data.isNightRate is bool)
+        && (!('orderOrigin' in data) || data.orderOrigin in ['app', 'pos_operator'])
+        && (!('creditDueDate' in data) || data.creditDueDate == null || isValidString(data.creditDueDate, 0, 64))
+        && (!('creditStatus' in data) || data.creditStatus in ['none', 'pending_approval', 'approved', 'rejected'])
+        && (!('creditApprovedBy' in data) || data.creditApprovedBy == null || isValidString(data.creditApprovedBy, 0, 120))
+        && (!('creditApprovedAt' in data) || data.creditApprovedAt == null || isValidString(data.creditApprovedAt, 0, 64))
+        && (!('creditSettledAt' in data) || data.creditSettledAt == null || isValidString(data.creditSettledAt, 0, 64))
+        && (!('paidAt' in data) || data.paidAt == null || isValidString(data.paidAt, 0, 64))
         && isValidString(data.createdById, 1, 128)
         && isValidRole(data.createdByRole)
         && isValidString(data.createdAt, 1, 64)
-        && isValidString(data.updatedAt, 1, 64)
-        && (!('paidAt' in data) || data.paidAt == null || isValidString(data.paidAt, 1, 64));
+        && isValidString(data.updatedAt, 1, 64);
     }
 
     function isValidOrderPaymentSync(newData, oldData) {
@@ -453,8 +462,12 @@ service cloud.firestore {
           isAdminOrSuper()
           || (
              hasRole('controller') 
-             && (resource.data.controllerId == currentSession().userId || resource.data.assignedControllerId == currentSession().userId)
-             && (request.resource.data.controllerId == currentSession().userId || request.resource.data.assignedControllerId == currentSession().userId)
+             && (
+               resource.data.controllerId == currentSession().userId ||
+               resource.data.assignedControllerId == currentSession().userId ||
+               resource.data.controllerId == null ||
+               resource.data.assignedControllerId == null
+             )
           )
           || (
             (hasRole('staff') || hasRole('kitchen') || hasRole('courier') || hasRole('seller'))
