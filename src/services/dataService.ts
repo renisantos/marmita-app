@@ -1143,7 +1143,8 @@ export async function updateOrderStatus(
   };
 
   if (isFirebaseConfigured && db) {
-    await updateDoc(doc(db, 'orders', order.id), patch);
+    if (!order.id) throw new Error('Identificador da encomenda não encontrado.');
+    await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
     return;
   }
 
@@ -1230,7 +1231,8 @@ export async function settleCreditOrder(order: MarmitaOrder): Promise<void> {
   };
 
   if (isFirebaseConfigured && db) {
-    await updateDoc(doc(db, 'orders', order.id), patch);
+    if (!order.id) throw new Error('Identificador da encomenda não encontrado.');
+    await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
     return;
   }
 
@@ -1289,23 +1291,32 @@ export function autoAllocateControllerFromPool(pool: AppUser[], existingOrders: 
   return selected;
 }
 
-export async function reassignOrderController(order: MarmitaOrder, newController: AppUser): Promise<void> {
+export async function reassignOrderController(
+  order: MarmitaOrder,
+  newController: AppUser,
+  assignedByUser?: AppUser | null
+): Promise<void> {
   const now = new Date().toISOString();
   const rate = Number(newController.commissionRate || 0);
-  const commAmount = Number(((order.subtotalAmount * rate) / 100).toFixed(2));
+  const subtotal = Number(order.subtotalAmount || (order.totalAmount - (order.deliveryFee || 0)) || 0);
+  const commAmount = Number(((subtotal * rate) / 100).toFixed(2));
+  const assignerName = (assignedByUser?.name || assignedByUser?.accessKey || 'Admin').trim();
 
   const patch: Partial<MarmitaOrder> = {
     controllerId: newController.id,
     controllerName: newController.name,
     assignedControllerId: newController.id,
     assignedControllerName: newController.name,
+    assignedAt: now,
+    assignedBy: assignerName,
     controllerCommissionRate: rate,
     commissionAmount: commAmount,
     updatedAt: now,
   };
 
   if (isFirebaseConfigured && db) {
-    await updateDoc(doc(db, 'orders', order.id), patch);
+    if (!order.id) throw new Error('Identificador da encomenda não encontrado.');
+    await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
     return;
   }
 

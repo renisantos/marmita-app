@@ -621,11 +621,12 @@ export const OrdersPage: React.FC = () => {
                     type="button"
                     onClick={async () => {
                       try {
-                        await reassignOrderController(reassigningOrder, c);
+                        await reassignOrderController(reassigningOrder, c, user);
                         showToast(`Encomenda reatribuída a ${c.name}!`, 'success');
                         setReassigningOrder(null);
-                      } catch {
-                        showToast('Erro ao reatribuir encomenda.', 'error');
+                      } catch (err) {
+                        console.error('[reassignOrderController] Erro ao reatribuir:', err);
+                        showToast(err instanceof Error ? err.message : 'Erro ao reatribuir encomenda.', 'error');
                       }
                     }}
                     className={`w-full p-2.5 rounded-xl border text-left text-xs font-bold transition-all flex justify-between items-center cursor-pointer ${
