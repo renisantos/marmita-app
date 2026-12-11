@@ -1,14 +1,17 @@
 import React from 'react';
 import { MarmitaOrder } from '../types';
-import { X, Printer, Share2, Calendar } from 'lucide-react';
+import { X, Printer, Share2, Calendar, Edit3 } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
 import { formatEur, formatPaymentMethodLabel, normalizeDeliveryZone } from '../utils/format';
 
 interface Props {
   order: MarmitaOrder;
   onClose: () => void;
+  onEditOrder?: (order: MarmitaOrder) => void;
 }
 
-export const OrderReceiptModal: React.FC<Props> = ({ order, onClose }) => {
+export const OrderReceiptModal: React.FC<Props> = ({ order, onClose, onEditOrder }) => {
+  const { isAdmin, isSuperAdmin } = useAuth();
   const handlePrint = () => {
     window.print();
   };
@@ -160,21 +163,36 @@ Obrigado pela preferência!`;
         </div>
 
         {/* Ações / Botões (Ocultados na Impressão) */}
-        <div className="flex gap-2 pt-2 print:hidden">
-          <button
-            type="button"
-            onClick={handlePrint}
-            className="flex-1 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Printer size={14} /> Imprimir Talão
-          </button>
-          <button
-            type="button"
-            onClick={handleShareWhatsApp}
-            className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer"
-          >
-            <Share2 size={14} /> WhatsApp
-          </button>
+        <div className="space-y-2 pt-2 print:hidden">
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="flex-1 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Printer size={14} /> Imprimir Talão
+            </button>
+            <button
+              type="button"
+              onClick={handleShareWhatsApp}
+              className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+            >
+              <Share2 size={14} /> WhatsApp
+            </button>
+          </div>
+
+          {(isAdmin || isSuperAdmin) && onEditOrder && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onEditOrder(order);
+              }}
+              className="w-full py-2 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer border border-indigo-200/80 dark:border-indigo-800/80"
+            >
+              <Edit3 size={13} /> Editar Encomenda (Admin)
+            </button>
+          )}
         </div>
       </div>
     </div>

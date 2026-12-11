@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle2, Clock, Search, Truck, RotateCcw, Star, ChefHat, FileText, Trash2, ShieldCheck, Check, Plus, HandCoins } from 'lucide-react';
+import { CheckCircle2, Clock, Search, Truck, RotateCcw, Star, ChefHat, FileText, Trash2, ShieldCheck, Check, Plus, HandCoins, Edit3, Calendar } from 'lucide-react';
 import { OpenPaymentsView } from '../components/OpenPaymentsView';
 import { OrderReceiptModal } from '../components/OrderReceiptModal';
+import { EditOrderModal } from '../components/EditOrderModal';
 import { NewManualOrderModal } from '../components/NewManualOrderModal';
 import { deleteDoc, doc } from 'firebase/firestore';
 import { db } from '../services/firebase';
@@ -10,9 +11,9 @@ import { AppHeader } from '../components/AppHeader';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { useToast } from '../contexts/ToastContext';
-import { subscribeOrders, updateOrderStatus, addReview, approveCreditOrder, settleCreditOrder, putOrderOnCredit, reassignOrderController, getEligibleControllersPool } from '../services/dataService';
+import { subscribeOrders, updateOrderStatus, addReview, approveCreditOrder, settleCreditOrder, putOrderOnCredit, reassignOrderController, getEligibleControllersPool, revertOrderPayment, updateCreditDueDate } from '../services/dataService';
 import type { AppUser } from '../types';
-import type { MarmitaOrder, OrderStatus } from '../types';
+import type { MarmitaOrder, OrderStatus, PaymentMethod } from '../types';
 import { formatDateTimePt, formatEur, normalizeDeliveryZone, isCreditOverdue, ORDER_STATUS_META } from '../utils/format';
 
 const STATUS_FILTERS: Array<{ id: 'todos' | OrderStatus; label: string }> = [
@@ -52,6 +53,13 @@ export const OrdersPage: React.FC = () => {
   const [submittingReview, setSubmittingReview] = useState(false);
   const [receiptOrder, setReceiptOrder] = useState<MarmitaOrder | null>(null);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
+  // Estados de Edição Completa e Reversão de Pagamento
+  const [editingOrder, setEditingOrder] = useState<MarmitaOrder | null>(null);
+  const [revertingOrder, setRevertingOrder] = useState<MarmitaOrder | null>(null);
+  const [revertPaymentMethod, setRevertPaymentMethod] = useState<PaymentMethod>('numerario');
+  const [revertCreditDate, setRevertCreditDate] = useState<string>('');
+  const [adjustingCreditOrder, setAdjustingCreditOrder] = useState<MarmitaOrder | null>(null);
+  const [adjustCreditDate, setAdjustCreditDate] = useState<string>('');
   const [creditOrderModal, setCreditOrderModal] = useState<MarmitaOrder | null>(null);
   const [creditModalDate, setCreditModalDate] = useState('');
 
@@ -150,7 +158,7 @@ export const OrdersPage: React.FC = () => {
 
   return (
     <>
-      {receiptOrder && <OrderReceiptModal order={receiptOrder as any} onClose={() => setReceiptOrder(null)} />}
+      {receiptOrder && <OrderReceiptModal order={receiptOrder as any} onClose={() => setReceiptOrder(null)} onEditOrder={(ord) => setEditingOrder(ord)} />}
       {isManualModalOpen && <NewManualOrderModal onClose={() => setIsManualModalOpen(false)} onOrderCreated={() => setIsManualModalOpen(false)} />}
     <div className="min-h-dvh bg-slate-50 dark:bg-[#020617] pb-[calc(92px+env(safe-area-inset-bottom,0px))] transition-colors relative">
       <AppHeader
@@ -442,6 +450,49 @@ export const OrdersPage: React.FC = () => {
                     >
                       <FileText size={14} /> Recibo & Detalhes
                     </button>
+                    {/* Edição Completa (Admin & Super Admin) */}
+                    {(isAdmin || isSuperAdmin) && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingOrder(order)}
+                        className="py-1 px-2.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 text-xs font-bold flex items-center gap-1 transition-all cursor-pointer"
+                        title="Editar estado, itens, valores e alocação"
+                      >
+                        <Edit3 size={12} /> Editar Pedido
+                      </button>
+                    )}
+
+                    {/* Reversão de Pagamento por engano (Controller no seu pedido) */}
+                    {isController && (order.assignedControllerId === user?.id || order.controllerId === user?.id) && order.paymentConfirmed && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRevertingOrder(order);
+                          setRevertPaymentMethod(order.paymentMethod === 'fiado' ? 'fiado' : 'numerario');
+                          setRevertCreditDate(order.creditDueDate || '');
+                        }}
+                        className="py-1 px-2.5 rounded-lg bg-orange-50 hover:bg-orange-100 text-orange-700 dark:bg-orange-950/60 dark:text-orange-300 text-xs font-bold flex items-center gap-1 transition-all cursor-pointer"
+                        title="Reverter liquidação feita por engano"
+                      >
+                        <RotateCcw size={12} /> Reverter Pagamento
+                      </button>
+                    )}
+
+                    {/* Ajuste de Vencimento de Crédito (Controller no seu pedido) */}
+                    {isController && (order.assignedControllerId === user?.id || order.controllerId === user?.id) && order.paymentMethod === 'fiado' && !order.paymentConfirmed && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdjustingCreditOrder(order);
+                          setAdjustCreditDate(order.creditDueDate || '');
+                        }}
+                        className="py-1 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 text-xs font-bold flex items-center gap-1 transition-all cursor-pointer"
+                        title="Ajustar data limite do crédito"
+                      >
+                        <Calendar size={12} /> Ajustar Vencimento
+                      </button>
+                    )}
+
                     {/* Ações de Crédito e Pagamento */}
                     {(!isClient && !isStaff) && !order.paymentConfirmed && order.paymentMethod !== 'fiado' && (
                       <button
@@ -600,6 +651,167 @@ export const OrdersPage: React.FC = () => {
       )}
 
 
+
+      {/* Modal de Edição Completa (Super Admin & Admin) */}
+      {editingOrder && (
+        <EditOrderModal
+          order={editingOrder}
+          onClose={() => setEditingOrder(null)}
+        />
+      )}
+
+      {/* Modal de Reversão de Pagamento (Controller) */}
+      {revertingOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 not-italic">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-sm w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800">
+            <h3 className="font-black text-sm uppercase text-slate-900 dark:text-white">
+              Reverter Liquidação de Pagamento
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              O pedido #{revertingOrder.orderCode} ({formatEur(revertingOrder.totalAmount)}) voltará ao estado de não pago.
+            </p>
+
+            <div className="space-y-2">
+              <label className="text-[10px] font-bold uppercase text-slate-500 block">
+                Novo Método / Condição:
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['numerario', 'mbway', 'multibanco', 'cartao', 'fiado'] as PaymentMethod[]).map((pm) => (
+                  <button
+                    key={pm}
+                    type="button"
+                    onClick={() => setRevertPaymentMethod(pm)}
+                    className={`p-2 rounded-xl text-center font-bold text-[11px] capitalize cursor-pointer transition-all ${
+                      revertPaymentMethod === pm
+                        ? 'bg-orange-600 text-white shadow-xs'
+                        : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {pm === 'fiado' ? 'Fiado (Crédito)' : pm}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {revertPaymentMethod === 'fiado' && (
+              <div className="p-3 rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/40 space-y-1.5">
+                <label className="text-[10px] font-bold text-amber-900 dark:text-amber-200 block uppercase">
+                  Data de Vencimento Obrigatória *
+                </label>
+                <input
+                  type="date"
+                  required
+                  min={new Date().toISOString().split('T')[0]}
+                  value={revertCreditDate}
+                  onChange={(e) => setRevertCreditDate(e.target.value)}
+                  className="w-full p-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                />
+              </div>
+            )}
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setRevertingOrder(null)}
+                className="flex-1 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl font-bold text-xs"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!user) return;
+                  if (revertPaymentMethod === 'fiado') {
+                    if (!revertCreditDate) {
+                      showToast('A data de pagamento é obrigatória para fiado.', 'error');
+                      return;
+                    }
+                    const due = new Date(revertCreditDate);
+                    const today = new Date();
+                    today.setHours(0,0,0,0);
+                    if (Number.isNaN(due.getTime()) || due < today) {
+                      showToast('A data de vencimento não pode ser anterior a hoje.', 'error');
+                      return;
+                    }
+                  }
+
+                  try {
+                    await revertOrderPayment(revertingOrder, revertPaymentMethod, user, revertCreditDate);
+                    showToast('Pagamento revertido com sucesso!', 'success');
+                    setRevertingOrder(null);
+                  } catch (err) {
+                    showToast(err instanceof Error ? err.message : 'Erro ao reverter pagamento.', 'error');
+                  }
+                }}
+                className="flex-1 py-2.5 bg-orange-600 hover:bg-orange-500 text-white rounded-xl font-bold text-xs shadow-sm transition-colors cursor-pointer"
+              >
+                Confirmar Reversão
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Ajuste de Vencimento de Crédito (Controller) */}
+      {adjustingCreditOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 not-italic">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-sm w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800">
+            <h3 className="font-black text-sm uppercase text-slate-900 dark:text-white">
+              Ajustar Vencimento do Crédito
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Alterar a data acordada para liquidação do pedido #{adjustingCreditOrder.orderCode}.
+            </p>
+
+            <input
+              type="date"
+              required
+              min={new Date().toISOString().split('T')[0]}
+              value={adjustCreditDate}
+              onChange={(e) => setAdjustCreditDate(e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold text-slate-900 dark:text-white font-mono"
+            />
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setAdjustingCreditOrder(null)}
+                className="flex-1 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl font-bold text-xs"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!user) return;
+                  if (!adjustCreditDate) {
+                    showToast('A data de pagamento é obrigatória.', 'error');
+                    return;
+                  }
+                  const due = new Date(adjustCreditDate);
+                  const today = new Date();
+                  today.setHours(0,0,0,0);
+                  if (Number.isNaN(due.getTime()) || due < today) {
+                    showToast('A data não pode ser anterior a hoje.', 'error');
+                    return;
+                  }
+
+                  try {
+                    await updateCreditDueDate(adjustingCreditOrder, adjustCreditDate, user);
+                    showToast('Data de vencimento atualizada com sucesso!', 'success');
+                    setAdjustingCreditOrder(null);
+                  } catch (err) {
+                    showToast(err instanceof Error ? err.message : 'Erro ao atualizar data.', 'error');
+                  }
+                }}
+                className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold text-xs shadow-sm transition-colors cursor-pointer"
+              >
+                Guardar Data
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal de Reatribuição de Controller (Admin / Super Admin) */}
       {reassigningOrder && (

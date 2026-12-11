@@ -174,7 +174,7 @@ service cloud.firestore {
     function isValidOrder(data) {
       return hasOnlyAllowedFields([
           'orderCode', 'clientId', 'clientName', 'clientPhone', 'controllerId', 'controllerName',
-          'assignedControllerId', 'assignedControllerName', 'assignedAt', 'assignedBy',
+          'assignedControllerId', 'assignedControllerName', 'assignedAt', 'assignedBy', 'lastEditedBy', 'lastEditedAt', 'updatedBy',
           'controllerCommissionRate', 'commissionAmount', 'items',
           'subtotalAmount', 'discountAmount', 'deliveryFee',
           'totalAmount', 'debtAmount', 'paidAmount', 'status', 'notes',
@@ -201,6 +201,9 @@ service cloud.firestore {
         && (!('assignedControllerName' in data) || data.assignedControllerName == null || isValidString(data.assignedControllerName, 1, 120))
         && (!('assignedAt' in data) || data.assignedAt == null || isValidString(data.assignedAt, 0, 64))
         && (!('assignedBy' in data) || data.assignedBy == null || isValidString(data.assignedBy, 0, 120))
+        && (!('lastEditedBy' in data) || data.lastEditedBy == null || isValidString(data.lastEditedBy, 0, 120))
+        && (!('lastEditedAt' in data) || data.lastEditedAt == null || isValidString(data.lastEditedAt, 0, 64))
+        && (!('updatedBy' in data) || data.updatedBy == null || isValidString(data.updatedBy, 0, 120))
         && (!('controllerCommissionRate' in data) || data.controllerCommissionRate is number)
         && (!('commissionAmount' in data) || data.commissionAmount is number)
         && data.items is list

@@ -1325,3 +1325,90 @@ export async function reassignOrderController(
   const updated = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
   writeJson(LS_KEYS.orders, updated);
 }
+
+export async function updateFullOrder(
+  orderId: string,
+  patch: Partial<MarmitaOrder>,
+  editor: AppUser
+): Promise<void> {
+  const now = new Date().toISOString();
+  const editorName = editor.name?.trim() || editor.accessKey || 'Admin';
+
+  const fullPatch: Partial<MarmitaOrder> = {
+    ...patch,
+    lastEditedBy: editorName,
+    lastEditedAt: now,
+    updatedAt: now,
+  };
+
+  if (isFirebaseConfigured && db) {
+    if (!orderId) throw new Error('Identificador da encomenda não encontrado.');
+    await updateDoc(doc(db, 'orders', orderId), sanitizeFirestoreData(fullPatch));
+    return;
+  }
+
+  ensureLocalSeeded();
+  const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
+  const updated = current.map((o) => (o.id === orderId ? { ...o, ...fullPatch } : o));
+  writeJson(LS_KEYS.orders, updated);
+}
+
+export async function revertOrderPayment(
+  order: MarmitaOrder,
+  newPaymentMethod: PaymentMethod,
+  user: AppUser,
+  creditDueDate?: string | null
+): Promise<void> {
+  const now = new Date().toISOString();
+  const userName = user.name?.trim() || user.accessKey || 'Controller';
+
+  const isFiado = newPaymentMethod === 'fiado';
+  const patch: Partial<MarmitaOrder> = {
+    paymentConfirmed: false,
+    paidAmount: 0,
+    debtAmount: order.totalAmount,
+    paidAt: null,
+    paymentMethod: newPaymentMethod,
+    creditStatus: isFiado ? 'approved' : 'none',
+    creditDueDate: isFiado ? (creditDueDate || null) : null,
+    updatedBy: userName,
+    updatedAt: now,
+  };
+
+  if (isFirebaseConfigured && db) {
+    if (!order.id) throw new Error('Identificador da encomenda não encontrado.');
+    await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
+    return;
+  }
+
+  ensureLocalSeeded();
+  const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
+  const updated = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
+  writeJson(LS_KEYS.orders, updated);
+}
+
+export async function updateCreditDueDate(
+  order: MarmitaOrder,
+  creditDueDate: string,
+  user: AppUser
+): Promise<void> {
+  const now = new Date().toISOString();
+  const userName = user.name?.trim() || user.accessKey || 'Controller';
+
+  const patch: Partial<MarmitaOrder> = {
+    creditDueDate: creditDueDate.trim(),
+    updatedBy: userName,
+    updatedAt: now,
+  };
+
+  if (isFirebaseConfigured && db) {
+    if (!order.id) throw new Error('Identificador da encomenda não encontrado.');
+    await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
+    return;
+  }
+
+  ensureLocalSeeded();
+  const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
+  const updated = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
+  writeJson(LS_KEYS.orders, updated);
+}
