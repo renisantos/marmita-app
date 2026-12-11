@@ -169,19 +169,23 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
 
     const totalDeliveryFees = deliveryOrders.reduce((sum, o) => sum + Number(o.deliveryFee || 0), 0);
 
-    const zone1Orders = deliveryOrders.filter((o) => detectOrderDeliveryZone(o.deliveryZone) === 'zone1');
-    const zone2Orders = deliveryOrders.filter((o) => detectOrderDeliveryZone(o.deliveryZone) === 'zone2');
-    const zone3Orders = deliveryOrders.filter((o) => detectOrderDeliveryZone(o.deliveryZone) === 'zone3');
+    // Entregas noturnas: roteamento exclusivo para o balde Noturno (+50%)
+    const nightOrders = deliveryOrders.filter((o) => Boolean(o.isNightRate));
+    const nightSurchargeFees = nightOrders.reduce(
+      (sum, o) => sum + Number(o.deliveryFee || 0),
+      0
+    );
+
+    // Entregas diurnas: apenas pedidos não-noturnos por zona, sem qualquer dupla contagem
+    const daytimeDeliveryOrders = deliveryOrders.filter((o) => !o.isNightRate);
+
+    const zone1Orders = daytimeDeliveryOrders.filter((o) => detectOrderDeliveryZone(o.deliveryZone) === 'zone1');
+    const zone2Orders = daytimeDeliveryOrders.filter((o) => detectOrderDeliveryZone(o.deliveryZone) === 'zone2');
+    const zone3Orders = daytimeDeliveryOrders.filter((o) => detectOrderDeliveryZone(o.deliveryZone) === 'zone3');
 
     const zone1Fees = zone1Orders.reduce((sum, o) => sum + Number(o.deliveryFee || 0), 0);
     const zone2Fees = zone2Orders.reduce((sum, o) => sum + Number(o.deliveryFee || 0), 0);
     const zone3Fees = zone3Orders.reduce((sum, o) => sum + Number(o.deliveryFee || 0), 0);
-
-    const nightOrders = deliveryOrders.filter((o) => Boolean(o.isNightRate));
-    const nightSurchargeFees = nightOrders.reduce(
-      (sum, o) => sum + Number(((o.deliveryFee || 0) / 3).toFixed(2)),
-      0
-    );
 
     // Métodos de Pagamento
     const paymentMethodsSummary: Record<string, { count: number; total: number }> = {};

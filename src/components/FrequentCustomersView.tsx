@@ -273,18 +273,21 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
                 }`}
               >
                 <div className="space-y-2">
-                  <div className="flex justify-between items-start gap-2">
-                    <span className="font-extrabold text-sm text-slate-900 dark:text-white truncate">
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <span
+                      className="font-extrabold text-sm text-slate-900 dark:text-white truncate min-w-0 flex-1"
+                      title={c.name}
+                    >
                       {c.name}
                     </span>
                     <button
                       type="button"
                       onClick={() => setSelectedHistoryCustomer(c)}
-                      className="text-[10px] bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/70 dark:hover:bg-indigo-900/80 text-indigo-700 dark:text-indigo-300 px-2.5 py-0.5 rounded-full font-bold shrink-0 tabular-nums flex items-center gap-1 cursor-pointer transition-colors"
+                      className="text-[10px] bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/70 dark:hover:bg-indigo-900/80 text-indigo-700 dark:text-indigo-300 px-2.5 py-0.5 rounded-full font-bold shrink-0 tabular-nums flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
                       title="Ver Histórico de Pedidos"
                     >
-                      <History size={11} />
-                      <span>{c.ordersCount} {c.ordersCount === 1 ? 'pedido' : 'pedidos'}</span>
+                      <History size={11} className="shrink-0" />
+                      <span>{c.ordersCount} {c.ordersCount === 1 ? "pedido" : "pedidos"}</span>
                     </button>
                   </div>
                   <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums">
@@ -346,35 +349,35 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
                   </div>
                 </div>
 
-                <div className="flex gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
                   <button
                     type="button"
                     onClick={() => setSelectedHistoryCustomer(c)}
-                    className="flex-1 py-1.5 px-2 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    className="py-1.5 px-1.5 text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap min-w-0"
                     title="Ver Histórico Completo de Pedidos"
                   >
-                    <History size={12} />
-                    <span>Histórico</span>
+                    <History size={12} className="shrink-0" />
+                    <span className="truncate">Histórico</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setEditingCustomer(c)}
-                    className="py-1.5 px-2.5 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                    className="py-1.5 px-1.5 text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap min-w-0"
                     title="Editar Ficha"
                   >
-                    <Edit2 size={12} />
-                    <span>Editar</span>
+                    <Edit2 size={12} className="shrink-0" />
+                    <span className="truncate">Editar</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => onSelectCustomerForOrder(c)}
-                    className="flex-1 py-1.5 px-2 text-xs font-extrabold text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl flex items-center justify-center gap-1 shadow-xs transition-colors cursor-pointer"
+                    className="py-1.5 px-1.5 text-[11px] sm:text-xs font-extrabold text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl flex items-center justify-center gap-1 shadow-xs transition-colors cursor-pointer whitespace-nowrap min-w-0"
                     title="Criar Novo Pedido para este Cliente"
                   >
-                    <ShoppingBag size={12} />
-                    <span>+ Pedido</span>
+                    <ShoppingBag size={12} className="shrink-0" />
+                    <span className="truncate">+ Pedido</span>
                   </button>
                 </div>
               </div>
