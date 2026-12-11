@@ -51,6 +51,7 @@ const LS_KEYS = {
   promoCodes: 'marmita_app_promo_codes_v1',
   reviews: 'marmita_app_reviews_v1',
   savedForLater: 'marmita_app_saved_v1',
+  activeSessionUser: 'marmita_app_active_session_user_v1',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -227,6 +228,21 @@ async function bootstrapFirestoreOnSuperAdmin(uid: string): Promise<AppUser> {
 // ---------------------------------------------------------------------------
 // Autenticação com Chave de Acesso + Firebase Anonymous Auth
 // ---------------------------------------------------------------------------
+export {
+  cacheActiveSessionUser,
+  getCachedActiveSessionUser,
+  ensureActiveFirestoreSession,
+  markSessionVerified,
+  resetVerifiedSession,
+} from './sessionAuth';
+import {
+  cacheActiveSessionUser,
+  getCachedActiveSessionUser,
+  ensureActiveFirestoreSession,
+  markSessionVerified,
+  resetVerifiedSession,
+} from './sessionAuth';
+
 export async function loginWithAccessKey(rawKey: string): Promise<AppUser> {
   const accessKey = rawKey.trim();
   if (!isValidAccessKeyFormat(accessKey)) {
@@ -241,6 +257,8 @@ export async function loginWithAccessKey(rawKey: string): Promise<AppUser> {
     if (accessKey === SUPER_ADMIN_ACCESS_KEY) {
       const superUser = await bootstrapFirestoreOnSuperAdmin(uid);
       localStorage.setItem(LS_KEYS.activeUserId, superUser.id);
+      cacheActiveSessionUser(superUser);
+      markSessionVerified(uid, superUser.id);
       return superUser;
     }
 
@@ -261,13 +279,16 @@ export async function loginWithAccessKey(rawKey: string): Promise<AppUser> {
       throw new Error('Este acesso encontra-se desativado. Contacte o administrador.');
     }
 
-    await setDoc(doc(db, 'sessions', uid), {
-      userId: keyData.userId,
-      role: keyData.role,
-      accessKey,
-      isActive: true,
-      updatedAt: now,
-    });
+    await setDoc(
+      doc(db, 'sessions', uid),
+      sanitizeFirestoreData({
+        userId: keyData.userId,
+        role: keyData.role,
+        accessKey,
+        isActive: true,
+        updatedAt: now,
+      })
+    );
 
     const userRef = doc(db, 'users', keyData.userId);
     const userSnap = await getDoc(userRef);
@@ -283,10 +304,13 @@ export async function loginWithAccessKey(rawKey: string): Promise<AppUser> {
     }
 
     // Vincula o authUid anónimo ao perfil quando possível
-    await updateDoc(userRef, { authUid: uid, updatedAt: now }).catch(() => undefined);
+    await updateDoc(userRef, sanitizeFirestoreData({ authUid: uid, updatedAt: now })).catch(() => undefined);
 
-    localStorage.setItem(LS_KEYS.activeUserId, userObj.id);
-    return { ...userObj, authUid: uid };
+    const resolvedUser: AppUser = { ...userObj, accessKey: userObj.accessKey || accessKey, authUid: uid };
+    localStorage.setItem(LS_KEYS.activeUserId, resolvedUser.id);
+    cacheActiveSessionUser(resolvedUser);
+    markSessionVerified(uid, resolvedUser.id);
+    return resolvedUser;
   }
 
   // Modo Demonstração Local
@@ -300,6 +324,7 @@ export async function loginWithAccessKey(rawKey: string): Promise<AppUser> {
     throw new Error('Este utilizador está desativado.');
   }
   localStorage.setItem(LS_KEYS.activeUserId, found.id);
+  cacheActiveSessionUser(found);
   return found;
 }
 
@@ -308,30 +333,62 @@ export async function restoreSavedSession(): Promise<AppUser | null> {
   if (!savedUserId) return null;
 
   if (isFirebaseConfigured && auth && db) {
-    const firebaseUser = auth.currentUser;
+    await auth.authStateReady();
+    let firebaseUser = auth.currentUser;
+    const cachedUser = getCachedActiveSessionUser();
+
+    if (!firebaseUser && cachedUser?.accessKey) {
+      const cred = await signInAnonymously(auth);
+      firebaseUser = cred.user;
+    }
     if (!firebaseUser) return null;
 
-    const sessionSnap = await getDoc(doc(db, 'sessions', firebaseUser.uid));
+    let sessionSnap = await getDoc(doc(db, 'sessions', firebaseUser.uid));
+    if (!sessionSnap.exists() && cachedUser?.accessKey && cachedUser.id === savedUserId) {
+      await setDoc(
+        doc(db, 'sessions', firebaseUser.uid),
+        sanitizeFirestoreData({
+          userId: cachedUser.id,
+          role: cachedUser.role,
+          accessKey: cachedUser.accessKey.trim(),
+          isActive: true,
+          updatedAt: new Date().toISOString(),
+        })
+      ).catch(() => undefined);
+      sessionSnap = await getDoc(doc(db, 'sessions', firebaseUser.uid));
+    }
     if (!sessionSnap.exists()) return null;
 
-    const sessionData = sessionSnap.data() as { userId: string; isActive: boolean };
+    const sessionData = sessionSnap.data() as { userId: string; accessKey?: string; isActive: boolean };
     if (!sessionData.isActive) return null;
 
     const userSnap = await getDoc(doc(db, 'users', sessionData.userId));
     if (!userSnap.exists()) return null;
 
     const userObj = { id: userSnap.id, ...(userSnap.data() as Omit<AppUser, 'id'>) };
-    return userObj.isActive ? userObj : null;
+    if (!userObj.isActive) return null;
+
+    const hydrated: AppUser = {
+      ...userObj,
+      accessKey: userObj.accessKey || sessionData.accessKey || cachedUser?.accessKey || '',
+      authUid: firebaseUser.uid,
+    };
+    cacheActiveSessionUser(hydrated);
+    markSessionVerified(firebaseUser.uid, hydrated.id);
+    return hydrated;
   }
 
   ensureLocalSeeded();
   const users = readJson<AppUser[]>(LS_KEYS.users, SEED_USERS);
   const found = users.find((u) => u.id === savedUserId && u.isActive) || null;
+  if (found) cacheActiveSessionUser(found);
   return found;
 }
 
 export async function logoutSession(): Promise<void> {
   localStorage.removeItem(LS_KEYS.activeUserId);
+  cacheActiveSessionUser(null);
+  resetVerifiedSession();
   if (isFirebaseConfigured && auth) {
     const uid = auth.currentUser?.uid;
     if (db && uid) {
@@ -1152,6 +1209,7 @@ export async function createOrder(input: {
   };
 
   if (isFirebaseConfigured && db) {
+    await ensureActiveFirestoreSession(input.currentUser);
     const docRef = await addDoc(collection(db, 'orders'), sanitizeFirestoreData(payload));
     const createdOrder: MarmitaOrder = { id: docRef.id, ...payload };
     // Sincronizar cliente em Clientes Frequentes automaticamente (especialmente em crédito / fiado ou pedidos POS)
@@ -1208,7 +1266,11 @@ export async function updateOrderStatus(
 
   if (isFirebaseConfigured && db) {
     if (!order.id) throw new Error('Identificador da encomenda não encontrado.');
+    await ensureActiveFirestoreSession(settledByUser);
     await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
+    if (isPaid) {
+      await upsertFrequentCustomerFromOrder({ ...order, ...patch }, { incrementStats: false }).catch(() => undefined);
+    }
     return;
   }
 
@@ -1242,6 +1304,7 @@ export async function approveCreditOrder(order: MarmitaOrder, approver: AppUser)
 
   if (isFirebaseConfigured && db) {
     if (!order.id) throw new Error('Identificador da encomenda não encontrado.');
+    await ensureActiveFirestoreSession(approver);
     await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
   } else {
     ensureLocalSeeded();
@@ -1289,6 +1352,7 @@ export async function putOrderOnCredit(
 
   if (isFirebaseConfigured && db) {
     if (!order.id) throw new Error('Identificador da encomenda não encontrado.');
+    await ensureActiveFirestoreSession(user);
     await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
   } else {
     ensureLocalSeeded();
@@ -1303,21 +1367,18 @@ export async function putOrderOnCredit(
 export async function settleCreditOrder(order: MarmitaOrder, settler?: AppUser | null): Promise<void> {
   const now = new Date().toISOString();
   const settlerName = (settler?.name || settler?.accessKey || order.assignedControllerName || order.controllerName || 'Controller').trim();
-  const wasCredit =
-    order.paymentMethod === 'fiado' ||
-    order.creditStatus === 'approved' ||
-    order.creditStatus === 'pending_approval';
+  const totalVal = Math.max(0, Number(order.totalAmount || 0));
 
   const patch: Partial<MarmitaOrder> = {
     paymentConfirmed: true,
     paymentStatus: 'paid',
     isPaid: true,
-    paidAmount: order.totalAmount,
+    paidAmount: totalVal,
     debtAmount: 0,
     paidAt: now,
     settledAt: now,
     settledBy: settlerName,
-    creditStatus: wasCredit ? 'settled' : (order.creditStatus || 'none'),
+    creditStatus: 'settled',
     creditSettledAt: now,
     creditSettledBy: settlerName,
     updatedBy: settlerName,
@@ -1326,6 +1387,7 @@ export async function settleCreditOrder(order: MarmitaOrder, settler?: AppUser |
 
   if (isFirebaseConfigured && db) {
     if (!order.id) throw new Error('Identificador da encomenda não encontrado.');
+    await ensureActiveFirestoreSession(settler);
     await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
   } else {
     ensureLocalSeeded();
@@ -1335,7 +1397,10 @@ export async function settleCreditOrder(order: MarmitaOrder, settler?: AppUser |
   }
 
   // Mantém o perfil do cliente atualizado em Clientes Frequentes após liquidação
-  await upsertFrequentCustomerFromOrder({ ...order, ...patch }, { incrementStats: false }).catch(() => undefined);
+  await upsertFrequentCustomerFromOrder(
+    { ...order, ...patch },
+    { incrementStats: false, actor: settler }
+  ).catch(() => undefined);
 }
 
 
@@ -1412,6 +1477,7 @@ export async function reassignOrderController(
 
   if (isFirebaseConfigured && db) {
     if (!order.id) throw new Error('Identificador da encomenda não encontrado.');
+    await ensureActiveFirestoreSession(assignedByUser);
     await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
     return;
   }
@@ -1454,6 +1520,7 @@ export async function updateFullOrder(
 
   if (isFirebaseConfigured && db) {
     if (!orderId) throw new Error('Identificador da encomenda não encontrado.');
+    await ensureActiveFirestoreSession(editor);
     await updateDoc(doc(db, 'orders', orderId), sanitizeFirestoreData(fullPatch));
   } else {
     ensureLocalSeeded();
@@ -1497,6 +1564,7 @@ export async function revertOrderPayment(
 
   if (isFirebaseConfigured && db) {
     if (!order.id) throw new Error('Identificador da encomenda não encontrado.');
+    await ensureActiveFirestoreSession(user);
     await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
   } else {
     ensureLocalSeeded();
@@ -1526,6 +1594,7 @@ export async function updateCreditDueDate(
 
   if (isFirebaseConfigured && db) {
     if (!order.id) throw new Error('Identificador da encomenda não encontrado.');
+    await ensureActiveFirestoreSession(user);
     await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
     return;
   }

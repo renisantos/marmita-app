@@ -1,8 +1,9 @@
 import { collection, doc, getDoc, getDocs, onSnapshot, setDoc, Timestamp } from 'firebase/firestore';
-import { db } from '../services/firebase';
-import type { MarmitaOrder } from '../types';
+import { db, isFirebaseConfigured } from '../services/firebase';
+import { ensureActiveFirestoreSession } from '../services/sessionAuth';
+import type { AppUser, MarmitaOrder } from '../types';
 import { sanitizeFirestoreData as sanitizePayload } from './firestoreSanitize';
-import { getOrderOpenAmount, isCreditOverdue, isOrderOpenCredit } from './format';
+import { getOrderOpenAmount, isCreditOverdue, isOrderOpenCredit, normalizeDeliveryZone } from './format';
 
 export interface FrequentCustomer {
   id?: string;
@@ -21,6 +22,7 @@ export interface FrequentCustomer {
   lastAddress?: string;
   lastPostalCode?: string;
   lastCity?: string;
+  lastZone?: string;
   notes?: string;
   updatedAt?: string;
 }
@@ -99,23 +101,86 @@ function toTimestampMillis(val?: Timestamp | string | null): number {
 }
 
 /**
+ * Verifica se o cliente de um pedido já consta na coleção persistida `customers`
+ * por identidade normalizada (telefone, clientId ou nome normalizado).
+ */
+export function findMatchingFrequentCustomer(
+  order: Pick<MarmitaOrder, 'clientPhone' | 'clientId' | 'clientName'>,
+  customerDocs: FrequentCustomer[]
+): FrequentCustomer | null {
+  if (!customerDocs || customerDocs.length === 0) return null;
+
+  const orderDocId = buildCustomerDocId({
+    phone: order.clientPhone,
+    clientId: order.clientId,
+    name: order.clientName,
+  });
+  const cleanOrderPhone = normalizeCustomerPhone(order.clientPhone);
+  const cleanOrderCid = String(order.clientId || '').trim();
+  const hasRealCid =
+    Boolean(cleanOrderCid) &&
+    !cleanOrderCid.startsWith('manual_') &&
+    !cleanOrderCid.startsWith('pos_');
+  const cleanOrderName = String(order.clientName || '').trim().toLowerCase();
+
+  for (const cust of customerDocs) {
+    const custDocId =
+      cust.id ||
+      buildCustomerDocId({
+        phone: cust.phone,
+        clientId: cust.clientId,
+        name: cust.name,
+      });
+    if (orderDocId && custDocId === orderDocId) {
+      return cust;
+    }
+    const custPhone = normalizeCustomerPhone(cust.phone);
+    if (cleanOrderPhone && custPhone && cleanOrderPhone === custPhone) {
+      return cust;
+    }
+    if (hasRealCid && cust.clientId && cleanOrderCid === String(cust.clientId).trim()) {
+      return cust;
+    }
+    if (cleanOrderName && String(cust.name || '').trim().toLowerCase() === cleanOrderName) {
+      if (!cleanOrderPhone || !custPhone || cleanOrderPhone === custPhone) {
+        return cust;
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
  * Upserts a customer document into `customers` (sanitized with `sanitizeFirestoreData`)
- * whenever an order is created, edited, or placed on credit ("fiado"), even when
- * the order only has clientName / clientId without a phone number.
+ * whenever an order is created, edited, placed on credit ("fiado"), or explicitly saved
+ * from an order card ("Adicionar a Cliente Frequente").
  */
 export async function upsertFrequentCustomerFromOrder(
   order: Partial<MarmitaOrder>,
-  options?: { incrementStats?: boolean }
-): Promise<void> {
+  options?: {
+    incrementStats?: boolean;
+    strict?: boolean;
+    allOrders?: MarmitaOrder[];
+    ensureSession?: () => Promise<void>;
+    actor?: AppUser | null;
+  }
+): Promise<{ customer: FrequentCustomer; isNew: boolean } | null> {
   const cleanName = String(order.clientName || '').trim();
-  if (!cleanName) return;
+  if (!cleanName) {
+    if (options?.strict) throw new Error('O pedido não possui nome de cliente válido.');
+    return null;
+  }
 
   const docId = buildCustomerDocId({
     phone: order.clientPhone,
     clientId: order.clientId,
     name: cleanName,
   });
-  if (!docId) return;
+  if (!docId) {
+    if (options?.strict) throw new Error('Não foi possível identificar o cliente do pedido.');
+    return null;
+  }
 
   const cleanPhone = normalizeCustomerPhone(order.clientPhone);
   const incrementStats = options?.incrementStats ?? true;
@@ -125,42 +190,118 @@ export async function upsertFrequentCustomerFromOrder(
     order.creditStatus === 'approved' ||
     order.creditStatus === 'pending_approval';
   const orderAmount = Number(order.totalAmount || 0);
+  const normalizedZone = order.deliveryZone ? normalizeDeliveryZone(order.deliveryZone) : '';
+  const cleanOrderNotes = String(order.notes || '').trim();
 
-  if (db) {
+  // Se tivermos a lista completa de pedidos do cliente, calculamos métricas reais exatas
+  let computedCountFromOrders: number | null = null;
+  let computedSpentFromOrders: number | null = null;
+  let computedOpenCredit: number | null = null;
+  let computedOpenCreditCount: number | null = null;
+
+  if (options?.allOrders && options.allOrders.length > 0) {
+    const matchingOrders = options.allOrders.filter((o) => {
+      if (o.status === 'cancelado') return false;
+      const oPhone = normalizeCustomerPhone(o.clientPhone);
+      if (cleanPhone && oPhone) return cleanPhone === oPhone;
+      if (
+        order.clientId &&
+        !order.clientId.startsWith('manual_') &&
+        !order.clientId.startsWith('pos_') &&
+        o.clientId === order.clientId
+      ) {
+        return true;
+      }
+      return String(o.clientName || '').trim().toLowerCase() === cleanName.toLowerCase();
+    });
+
+    if (matchingOrders.length > 0) {
+      computedCountFromOrders = matchingOrders.length;
+      computedSpentFromOrders = Number(
+        matchingOrders.reduce((acc, o) => acc + Number(o.totalAmount || 0), 0).toFixed(2)
+      );
+      const openCreditList = matchingOrders.filter((o) => isOrderOpenCredit(o) && getOrderOpenAmount(o) > 0);
+      computedOpenCreditCount = openCreditList.length;
+      computedOpenCredit = Number(
+        openCreditList.reduce((acc, o) => acc + getOrderOpenAmount(o), 0).toFixed(2)
+      );
+    }
+  }
+
+  if (isFirebaseConfigured && db) {
     try {
+      await ensureActiveFirestoreSession(options?.actor);
+      if (options?.ensureSession) {
+        await options.ensureSession();
+      }
       const customerRef = doc(db, 'customers', docId);
       const existingSnap = await getDoc(customerRef).catch(() => null);
-      const existingData = existingSnap && existingSnap.exists()
+      const isNew = !existingSnap || !existingSnap.exists();
+      const existingData = !isNew && existingSnap
         ? (existingSnap.data() as FrequentCustomer)
         : null;
 
-      const nextCount = existingData
-        ? (existingData.ordersCount || 0) + (incrementStats ? 1 : 0)
-        : 1;
-      const nextSpent = existingData
-        ? Number(((existingData.totalSpent || 0) + (incrementStats ? orderAmount : 0)).toFixed(2))
-        : Number(orderAmount.toFixed(2));
+      const nextCount =
+        computedCountFromOrders !== null
+          ? Math.max(computedCountFromOrders, existingData?.ordersCount || 0, 1)
+          : existingData
+            ? Math.max(1, (existingData.ordersCount || 0) + (incrementStats ? 1 : 0))
+            : 1;
+      const nextSpent =
+        computedSpentFromOrders !== null
+          ? Math.max(computedSpentFromOrders, existingData?.totalSpent || 0)
+          : existingData
+            ? Number(((existingData.totalSpent || 0) + (incrementStats ? orderAmount : 0)).toFixed(2))
+            : Number(orderAmount.toFixed(2));
+
+      const mergedNotes = existingData?.notes
+        ? existingData.notes
+        : cleanOrderNotes;
+
+      const nextOpenCredit =
+        computedOpenCredit !== null
+          ? computedOpenCredit
+          : isCredit && !order.paymentConfirmed
+            ? Math.max(orderAmount, Number(existingData?.openCreditAmount || 0))
+            : Number(existingData?.openCreditAmount || 0);
+
+      const nextOpenCreditOrdersCount =
+        computedOpenCreditCount !== null
+          ? computedOpenCreditCount
+          : isCredit && !order.paymentConfirmed
+            ? Math.max(1, Number(existingData?.openCreditOrdersCount || 0))
+            : Number(existingData?.openCreditOrdersCount || 0);
 
       const payload = sanitizePayload({
+        id: docId,
         name: cleanName,
         phone: cleanPhone || existingData?.phone || '',
         clientId: order.clientId || existingData?.clientId || '',
         ordersCount: Math.max(1, nextCount),
         totalSpent: Math.max(0, nextSpent),
-        hasOpenCredit: isCredit && !order.paymentConfirmed ? true : Boolean(existingData?.hasOpenCredit),
+        openCreditAmount: Math.max(0, nextOpenCredit),
+        openCreditOrdersCount: Math.max(0, nextOpenCreditOrdersCount),
+        hasOpenCredit: nextOpenCredit > 0 || (isCredit && !order.paymentConfirmed),
         lastOrderAt: Timestamp.now(),
         lastCreditAt: isCredit ? Timestamp.now() : (existingData?.lastCreditAt ?? null),
         lastAddress: (order.address || existingData?.lastAddress || '').trim(),
         lastPostalCode: (order.deliveryPostalCode || existingData?.lastPostalCode || '').trim(),
         lastCity: (order.deliveryLocality || existingData?.lastCity || '').trim(),
-        notes: existingData?.notes || '',
+        lastZone: (normalizedZone || existingData?.lastZone || '').trim(),
+        notes: mergedNotes,
         updatedAt: nowIso,
       });
 
       await setDoc(customerRef, payload, { merge: true });
-      return;
+      return {
+        customer: { ...payload, id: docId },
+        isNew,
+      };
     } catch (err) {
       console.warn('[frequentCustomers] Aviso ao sincronizar cliente frequente no Firestore:', err);
+      if (options?.strict) {
+        throw err;
+      }
     }
   }
 
@@ -168,22 +309,49 @@ export async function upsertFrequentCustomerFromOrder(
   const current = readLocalCustomers();
   const idx = current.findIndex((c) => (c.id || buildCustomerDocId(c)) === docId);
   const prev = idx >= 0 ? current[idx] : null;
+  const isNew = !prev;
   const localRecord: FrequentCustomer = sanitizePayload({
     id: docId,
     clientId: order.clientId || prev?.clientId || '',
     name: cleanName,
     phone: cleanPhone || prev?.phone || '',
-    ordersCount: prev ? (prev.ordersCount || 0) + (incrementStats ? 1 : 0) : 1,
-    totalSpent: prev
-      ? Number(((prev.totalSpent || 0) + (incrementStats ? orderAmount : 0)).toFixed(2))
-      : Number(orderAmount.toFixed(2)),
-    hasOpenCredit: isCredit && !order.paymentConfirmed ? true : Boolean(prev?.hasOpenCredit),
+    ordersCount:
+      computedCountFromOrders !== null
+        ? Math.max(computedCountFromOrders, prev?.ordersCount || 0, 1)
+        : prev
+          ? Math.max(1, (prev.ordersCount || 0) + (incrementStats ? 1 : 0))
+          : 1,
+    totalSpent:
+      computedSpentFromOrders !== null
+        ? Math.max(computedSpentFromOrders, prev?.totalSpent || 0)
+        : prev
+          ? Number(((prev.totalSpent || 0) + (incrementStats ? orderAmount : 0)).toFixed(2))
+          : Number(orderAmount.toFixed(2)),
+    openCreditAmount:
+      computedOpenCredit !== null
+        ? computedOpenCredit
+        : isCredit && !order.paymentConfirmed
+          ? Math.max(orderAmount, Number(prev?.openCreditAmount || 0))
+          : Number(prev?.openCreditAmount || 0),
+    openCreditOrdersCount:
+      computedOpenCreditCount !== null
+        ? computedOpenCreditCount
+        : isCredit && !order.paymentConfirmed
+          ? Math.max(1, Number(prev?.openCreditOrdersCount || 0))
+          : Number(prev?.openCreditOrdersCount || 0),
+    hasOpenCredit:
+      computedOpenCredit !== null
+        ? computedOpenCredit > 0
+        : isCredit && !order.paymentConfirmed
+          ? true
+          : Boolean(prev?.hasOpenCredit),
     lastOrderAt: nowIso,
     lastCreditAt: isCredit ? nowIso : (prev?.lastCreditAt ?? null),
     lastAddress: (order.address || prev?.lastAddress || '').trim(),
     lastPostalCode: (order.deliveryPostalCode || prev?.lastPostalCode || '').trim(),
     lastCity: (order.deliveryLocality || prev?.lastCity || '').trim(),
-    notes: prev?.notes || '',
+    lastZone: (normalizedZone || prev?.lastZone || '').trim(),
+    notes: prev?.notes || cleanOrderNotes,
     updatedAt: nowIso,
   });
 
@@ -194,6 +362,10 @@ export async function upsertFrequentCustomerFromOrder(
   } else {
     writeLocalCustomers([localRecord, ...current]);
   }
+  return {
+    customer: localRecord,
+    isNew,
+  };
 }
 
 // Retrocompatibilidade com chamadas existentes a sanitizeFirestoreData em CartPage / NewManualOrderModal
@@ -334,6 +506,7 @@ export function buildAggregatedFrequentCustomers(
           lastAddress: order.address || '',
           lastPostalCode: order.deliveryPostalCode || '',
           lastCity: order.deliveryLocality || '',
+          lastZone: order.deliveryZone ? normalizeDeliveryZone(order.deliveryZone) : '',
           notes: '',
         },
         computedOrdersCount: 0,
@@ -363,11 +536,13 @@ export function buildAggregatedFrequentCustomers(
       if (order.address) entry.doc.lastAddress = order.address;
       if (order.deliveryPostalCode) entry.doc.lastPostalCode = order.deliveryPostalCode;
       if (order.deliveryLocality) entry.doc.lastCity = order.deliveryLocality;
+      if (order.deliveryZone) entry.doc.lastZone = normalizeDeliveryZone(order.deliveryZone);
       entry.doc.lastOrderAt = order.createdAt;
     } else {
       if (!entry.doc.lastAddress && order.address) entry.doc.lastAddress = order.address;
       if (!entry.doc.lastPostalCode && order.deliveryPostalCode) entry.doc.lastPostalCode = order.deliveryPostalCode;
       if (!entry.doc.lastCity && order.deliveryLocality) entry.doc.lastCity = order.deliveryLocality;
+      if (!entry.doc.lastZone && order.deliveryZone) entry.doc.lastZone = normalizeDeliveryZone(order.deliveryZone);
     }
 
     // Somatório em tempo real do saldo em aberto a crédito ("fiado") ainda não liquidado
