@@ -10,7 +10,8 @@ import { AppHeader } from '../components/AppHeader';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { useToast } from '../contexts/ToastContext';
-import { subscribeOrders, updateOrderStatus, addReview, approveCreditOrder, settleCreditOrder } from '../services/dataService';
+import { subscribeOrders, updateOrderStatus, addReview, approveCreditOrder, settleCreditOrder, reassignOrderController, getEligibleControllersPool } from '../services/dataService';
+import type { AppUser } from '../types';
 import type { MarmitaOrder, OrderStatus } from '../types';
 import { formatDateTimePt, formatEur, normalizeDeliveryZone, isCreditOverdue, ORDER_STATUS_META } from '../utils/format';
 
@@ -32,6 +33,15 @@ export const OrdersPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'todos' | OrderStatus>('todos');
   const [searchText, setSearchText] = useState('');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [controllersPool, setControllersPool] = useState<AppUser[]>([]);
+  const [reassigningOrder, setReassigningOrder] = useState<MarmitaOrder | null>(null);
+
+  useEffect(() => {
+    if (isAdmin || isSuperAdmin) {
+      getEligibleControllersPool().then(setControllersPool).catch(() => undefined);
+    }
+  }, [isAdmin, isSuperAdmin]);
+
   const [activeMainTab, setActiveMainTab] = useState<'orders' | 'open_payments'>('orders');
 
 
@@ -390,6 +400,23 @@ export const OrdersPage: React.FC = () => {
                   )}
                 </ul>
 
+                {/* Controller Atribuído & Reatribuição (Admin / Super Admin) */}
+                {(isAdmin || isSuperAdmin) && (
+                  <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span>Controller:</span>
+                    <strong className="text-slate-800 dark:text-slate-200">
+                      {order.assignedControllerName || order.controllerName || 'Sem atribuir'}
+                    </strong>
+                    <button
+                      type="button"
+                      onClick={() => setReassigningOrder(order)}
+                      className="ml-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                    >
+                      (Alterar)
+                    </button>
+                  </div>
+                )}
+
                 {/* Commission */}
                 {!isClient && order.commissionAmount > 0 && (
                   <div className="mt-2.5 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
@@ -566,6 +593,58 @@ export const OrdersPage: React.FC = () => {
         </button>
       )}
 
+
+
+      {/* Modal de Reatribuição de Controller (Admin / Super Admin) */}
+      {reassigningOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-sm w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800">
+            <h3 className="font-black text-sm uppercase text-slate-900 dark:text-white">
+              Atribuir / Reatribuir Controller
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Selecione o Controller responsável pela encomenda #{reassigningOrder.orderCode}.
+            </p>
+
+            <div className="space-y-1.5 max-h-56 overflow-y-auto">
+              {controllersPool.map((c) => {
+                const isCurrent = (reassigningOrder.assignedControllerId || reassigningOrder.controllerId) === c.id;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await reassignOrderController(reassigningOrder, c);
+                        showToast(`Encomenda reatribuída a ${c.name}!`, 'success');
+                        setReassigningOrder(null);
+                      } catch {
+                        showToast('Erro ao reatribuir encomenda.', 'error');
+                      }
+                    }}
+                    className={`w-full p-2.5 rounded-xl border text-left text-xs font-bold transition-all flex justify-between items-center cursor-pointer ${
+                      isCurrent
+                        ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
+                        : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200'
+                    }`}
+                  >
+                    <span>{c.name} ({c.role === 'controller' ? 'Controller' : c.role === 'admin' ? 'Admin' : 'Super Admin'})</span>
+                    {isCurrent && <span className="text-[10px] font-black uppercase text-indigo-600">Atual</span>}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setReassigningOrder(null)}
+              className="w-full py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl font-bold text-xs cursor-pointer"
+            >
+              Fechar
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Modal de "Pôr a Crédito" */}
       {creditOrderModal && (

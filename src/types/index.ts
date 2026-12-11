@@ -69,6 +69,8 @@ export interface MarmitaOrder {
   clientPhone?: string;
   controllerId: string | null;
   controllerName: string | null;
+  assignedControllerId?: string | null;
+  assignedControllerName?: string | null;
   controllerCommissionRate: number;
   commissionAmount: number;
   items: OrderItem[];

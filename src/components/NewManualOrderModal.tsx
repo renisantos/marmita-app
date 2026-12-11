@@ -2,7 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { X, Plus, Minus, Search, User, Truck, Calendar, CheckCircle2, Loader2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { subscribeMenu, createOrder, getEcommerceSettings, DEFAULT_ECOMMERCE_SETTINGS } from '../services/dataService';
+import { subscribeMenu, createOrder, getEcommerceSettings, DEFAULT_ECOMMERCE_SETTINGS, getEligibleControllersPool, autoAllocateControllerFromPool } from '../services/dataService';
+import type { AppUser } from '../types';
 import { calculateDeliveryFee } from '../utils/deliveryCalculator';
 import { FrequentCustomer, sanitizeFirestoreData } from '../utils/frequentCustomers';
 import { collection, getDocs } from 'firebase/firestore';
@@ -40,11 +41,15 @@ export const NewManualOrderModal: React.FC<Props> = ({ onClose, initialCustomer,
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('numerario');
   const [creditDueDate, setCreditDueDate] = useState('');
   const [autoApproveCredit, setAutoApproveCredit] = useState(true);
+  const [controllersPool, setControllersPool] = useState<AppUser[]>([]);
+  const [selectedControllerId, setSelectedControllerId] = useState<string>(() => isController ? (user?.id || 'auto') : 'auto');
+
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     const unsub = subscribeMenu(setDishes);
     getEcommerceSettings().then(setSettings).catch(() => undefined);
+    getEligibleControllersPool().then(setControllersPool).catch(() => undefined);
     
     // Load frequent customers
     if (db) {
@@ -156,6 +161,26 @@ export const NewManualOrderModal: React.FC<Props> = ({ onClose, initialCustomer,
 
     setSubmitting(true);
     try {
+    let finalAssignedControllerId: string | null = null;
+    let finalAssignedControllerName: string | null = null;
+
+    if (isController && user) {
+      finalAssignedControllerId = user.id;
+      finalAssignedControllerName = user.name;
+    } else if (selectedControllerId !== 'auto') {
+      const found = controllersPool.find((c) => c.id === selectedControllerId);
+      if (found) {
+        finalAssignedControllerId = found.id;
+        finalAssignedControllerName = found.name;
+      }
+    } else {
+      const autoAlloc = autoAllocateControllerFromPool(controllersPool);
+      if (autoAlloc) {
+        finalAssignedControllerId = autoAlloc.id;
+        finalAssignedControllerName = autoAlloc.name;
+      }
+    }
+
       const created = await createOrder({
         items: orderItems,
         currentUser: user,
@@ -183,6 +208,8 @@ export const NewManualOrderModal: React.FC<Props> = ({ onClose, initialCustomer,
         deliveryLocality: locality.trim(),
         notes: notes.trim(),
         clientPhone: clientPhone.trim(),
+        assignedControllerId: finalAssignedControllerId,
+        assignedControllerName: finalAssignedControllerName,
         orderOrigin: 'pos_operator',
         creditDueDate: paymentMethod === 'fiado' ? creditDueDate : null,
         creditStatus: paymentMethod === 'fiado' ? (autoApproveCredit ? 'approved' : 'pending_approval') : 'none',
@@ -313,6 +340,27 @@ export const NewManualOrderModal: React.FC<Props> = ({ onClose, initialCustomer,
               </div>
             </div>
           </div>
+
+          {/* Alocação de Controller (Admin & Super Admin) */}
+          {(isAdmin || isSuperAdmin) && (
+            <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/50 p-3.5 border border-slate-200/80 dark:border-slate-800 space-y-1.5">
+              <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block">
+                Atribuir Controller / Vendedor Responsável
+              </label>
+              <select
+                value={selectedControllerId}
+                onChange={(e) => setSelectedControllerId(e.target.value)}
+                className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-indigo-500"
+              >
+                <option value="auto">⚡ Alocação Automática (Menor Carga / Pool Ativo)</option>
+                {controllersPool.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.role === 'controller' ? 'Controller' : c.role === 'admin' ? 'Admin' : 'Super Admin'})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Modalidade & Morada */}
           <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/50 p-3.5 border border-slate-200/80 dark:border-slate-800 space-y-2.5">

@@ -30,7 +30,7 @@ import { DishThumbnail } from '../components/DishThumbnail';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { useToast } from '../contexts/ToastContext';
-import { subscribeUsers } from '../services/dataService';
+import { subscribeUsers, getEligibleControllersPool, autoAllocateControllerFromPool } from '../services/dataService';
 import { KNOWN_LOCALITIES } from '../utils/deliveryCalculator';
 import type { AppUser } from '../types';
 import { formatEur } from '../utils/format';
@@ -92,12 +92,15 @@ export const CartPage: React.FC = () => {
   // Estados do Modo Balcão / Operador POS
   const [posClientName, setPosClientName] = useState('');
   const [posClientPhone, setPosClientPhone] = useState('');
-  const [posSellerName, setPosSellerName] = useState(() => user?.name || '');
+  const [controllersPool, setControllersPool] = useState<AppUser[]>([]);
+  const [selectedControllerId, setSelectedControllerId] = useState<string>('auto');
+
   const [frequentCustomers, setFrequentCustomers] = useState<FrequentCustomer[]>([]);
   const [customerSearch, setCustomerSearch] = useState('');
   const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
 
   useEffect(() => {
+    getEligibleControllersPool().then(setControllersPool).catch(() => undefined);
     if ((!isClient && !isStaff) && db) {
       import('firebase/firestore').then(({ collection, getDocs }) => {
         getDocs(collection(db!, 'customers')).then((snap) => {
@@ -168,11 +171,35 @@ export const CartPage: React.FC = () => {
   const handleSubmitOrder = async () => {
     setSubmitting(true);
     try {
+      let finalAssignedId: string | undefined = undefined;
+      let finalAssignedName: string | undefined = undefined;
+
+      if (!isClient && !isStaff) {
+        if (isController && user) {
+          finalAssignedId = user.id;
+          finalAssignedName = user.name;
+        } else if (selectedControllerId !== 'auto') {
+          const found = controllersPool.find((c) => c.id === selectedControllerId);
+          if (found) {
+            finalAssignedId = found.id;
+            finalAssignedName = found.name;
+          }
+        } else {
+          const autoAlloc = autoAllocateControllerFromPool(controllersPool);
+          if (autoAlloc) {
+            finalAssignedId = autoAlloc.id;
+            finalAssignedName = autoAlloc.name;
+          }
+        }
+      }
+
       const posData = (!isClient && !isStaff) && posClientName.trim() ? {
         clientName: posClientName.trim(),
         clientPhone: posClientPhone.trim(),
-        sellerName: posSellerName.trim() || user?.name || 'Operador Balcão',
+        sellerId: finalAssignedId,
+        sellerName: finalAssignedName,
       } : undefined;
+
 
       const order = await submitOrder(selectableClients, posData);
 
@@ -325,15 +352,27 @@ export const CartPage: React.FC = () => {
                   {/* Vendedor Responsável */}
                   <div>
                     <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">
-                      Vendedor / Responsável Atribuído (para cálculo de comissão)
+                      Atribuir Controller / Vendedor Responsável
                     </label>
-                    <input
-                      type="text"
-                      placeholder="Nome do Vendedor"
-                      value={posSellerName}
-                      onChange={(e) => setPosSellerName(e.target.value)}
-                      className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
-                    />
+                    <select
+                      value={selectedControllerId}
+                      onChange={(e) => setSelectedControllerId(e.target.value)}
+                      className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-indigo-500"
+                      disabled={isController}
+                    >
+                      {isController ? (
+                        <option value="auto">{user?.name} (Você)</option>
+                      ) : (
+                        <>
+                          <option value="auto">⚡ Automático (Distribuir por carga / Pool Ativo)</option>
+                          {controllersPool.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.role === 'controller' ? 'Controller' : c.role === 'admin' ? 'Admin' : 'Super Admin'})
+                            </option>
+                          ))}
+                        </>
+                      )}
+                    </select>
                   </div>
                 </div>
               </section>

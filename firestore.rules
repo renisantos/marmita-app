@@ -194,6 +194,8 @@ service cloud.firestore {
         && isValidString(data.clientName, 1, 120)
         && (data.controllerId == null || isValidString(data.controllerId, 1, 128))
         && (data.controllerName == null || isValidString(data.controllerName, 1, 120))
+        && (!('assignedControllerId' in data) || data.assignedControllerId == null || isValidString(data.assignedControllerId, 1, 128))
+        && (!('assignedControllerName' in data) || data.assignedControllerName == null || isValidString(data.assignedControllerName, 1, 120))
         && (!('controllerCommissionRate' in data) || data.controllerCommissionRate is number)
         && (!('commissionAmount' in data) || data.commissionAmount is number)
         && data.items is list
@@ -427,13 +429,13 @@ service cloud.firestore {
 
     match /orders/{orderId} {
       allow read: if isAdminOrSuper()
-        || hasRole('controller')
+        || (hasRole('controller') && (resource.data.controllerId == currentSession().userId || resource.data.assignedControllerId == currentSession().userId))
         || hasRole('staff') || hasRole('kitchen') || hasRole('courier') || hasRole('seller')
         || (hasRole('user') && resource.data.clientId == currentSession().userId);
 
       allow create: if isActiveMember() && isValidOrder(request.resource.data) && (
         isAdminOrSuper()
-        || hasRole('controller')
+        || (hasRole('controller') && (request.resource.data.controllerId == currentSession().userId || request.resource.data.assignedControllerId == currentSession().userId))
         || (
           hasRole('user')
           && request.resource.data.clientId == currentSession().userId
@@ -449,7 +451,11 @@ service cloud.firestore {
         && areImmutableFieldsUnchanged(['orderCode', 'clientId', 'createdById', 'createdAt'])
         && (
           isAdminOrSuper()
-          || hasRole('controller')
+          || (
+             hasRole('controller') 
+             && (resource.data.controllerId == currentSession().userId || resource.data.assignedControllerId == currentSession().userId)
+             && (request.resource.data.controllerId == currentSession().userId || request.resource.data.assignedControllerId == currentSession().userId)
+          )
           || (
             (hasRole('staff') || hasRole('kitchen') || hasRole('courier') || hasRole('seller'))
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])

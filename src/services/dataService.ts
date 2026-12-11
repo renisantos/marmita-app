@@ -952,24 +952,24 @@ export function subscribeOrders(
   currentUser: AppUser,
   onChange: (orders: MarmitaOrder[]) => void
 ): () => void {
-  const canViewAllOrders =
-    currentUser.role === 'super_admin' ||
-    currentUser.role === 'admin' ||
-    currentUser.role === 'controller' ||
-    currentUser.role === 'staff' ||
-    currentUser.role === 'kitchen' ||
-    currentUser.role === 'courier' ||
-    currentUser.role === 'seller';
+  const isGlobalManager = currentUser.role === 'super_admin' || currentUser.role === 'admin';
+  const isStaffRole = ['staff', 'kitchen', 'courier', 'seller'].includes(currentUser.role);
 
   if (isFirebaseConfigured && db) {
     const ordersCol = collection(db, 'orders');
-    const q = canViewAllOrders
+    const q = (isGlobalManager || isStaffRole)
       ? query(ordersCol, orderBy('createdAt', 'desc'))
-      : query(
-          ordersCol,
-          where('clientId', '==', currentUser.id),
-          orderBy('createdAt', 'desc')
-        );
+      : currentUser.role === 'controller'
+        ? query(
+            ordersCol,
+            where('controllerId', '==', currentUser.id),
+            orderBy('createdAt', 'desc')
+          )
+        : query(
+            ordersCol,
+            where('clientId', '==', currentUser.id),
+            orderBy('createdAt', 'desc')
+          );
 
     return onSnapshot(q, (snap) => {
       const list = snap.docs.map((d) => ({
@@ -985,8 +985,10 @@ export function subscribeOrders(
     const all = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS).sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-    if (canViewAllOrders) {
+    if (isGlobalManager || isStaffRole) {
       onChange(all);
+    } else if (currentUser.role === 'controller') {
+      onChange(all.filter((o) => o.controllerId === currentUser.id || o.assignedControllerId === currentUser.id));
     } else {
       onChange(all.filter((o) => o.clientId === currentUser.id));
     }
@@ -1018,6 +1020,8 @@ export async function createOrder(input: {
   deliveryLocality?: string;
   isNightRate?: boolean;
   controllerName?: string;
+  assignedControllerId?: string | null;
+  assignedControllerName?: string | null;
   creditDueDate?: string | null;
   creditStatus?: 'none' | 'pending_approval' | 'approved' | 'rejected';
   paymentConfirmed?: boolean;
@@ -1038,8 +1042,17 @@ export async function createOrder(input: {
     }));
 
   const isController = input.currentUser.role === 'controller';
-  const controllerId = isController ? input.currentUser.id : null;
-  const controllerName = input.controllerName || (isController ? input.currentUser.name : null);
+  let finalControllerId = input.assignedControllerId || input.currentUser.role === 'controller' ? input.currentUser.id : null;
+  let finalControllerName = input.assignedControllerName || input.controllerName || (isController ? input.currentUser.name : null);
+  
+  if (input.assignedControllerId) {
+    finalControllerId = input.assignedControllerId;
+    finalControllerName = input.assignedControllerName || input.controllerName || null;
+  } else if (isController) {
+    finalControllerId = input.currentUser.id;
+    finalControllerName = input.currentUser.name;
+  }
+
   const controllerCommissionRate = isController
     ? Number(input.currentUser.commissionRate || 0)
     : 0;
@@ -1059,8 +1072,10 @@ export async function createOrder(input: {
     clientId: targetClient.id,
     clientName: targetClient.name,
     clientPhone: targetPhone,
-    controllerId,
-    controllerName,
+    controllerId: finalControllerId,
+    controllerName: finalControllerName,
+    assignedControllerId: finalControllerId,
+    assignedControllerName: finalControllerName,
     controllerCommissionRate,
     commissionAmount,
     items: orderItems,
@@ -1167,6 +1182,81 @@ export async function settleCreditOrder(order: MarmitaOrder): Promise<void> {
     debtAmount: 0,
     paidAt: now,
     creditSettledAt: now,
+    updatedAt: now,
+  };
+
+  if (isFirebaseConfigured && db) {
+    await updateDoc(doc(db, 'orders', order.id), patch);
+    return;
+  }
+
+  ensureLocalSeeded();
+  const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
+  const updated = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
+  writeJson(LS_KEYS.orders, updated);
+}
+
+
+export async function getEligibleControllersPool(): Promise<AppUser[]> {
+  if (isFirebaseConfigured && db) {
+    try {
+      const snap = await getDocs(query(collection(db, 'users'), where('isActive', '==', true)));
+      const users = snap.docs.map((d) => ({ id: d.id, ...d.data() } as AppUser));
+      return users.filter((u) => u.role === 'controller' || u.role === 'admin' || u.role === 'super_admin');
+    } catch {
+      // fallback
+    }
+  }
+  const local = readJson<AppUser[]>(LS_KEYS.users, SEED_USERS);
+  return local.filter((u) => u.isActive && (u.role === 'controller' || u.role === 'admin' || u.role === 'super_admin'));
+}
+
+export function autoAllocateControllerFromPool(pool: AppUser[], existingOrders: MarmitaOrder[] = []): AppUser | null {
+  const activeControllers = pool.filter((u) => u.role === 'controller' && u.isActive);
+  const eligible = activeControllers.length > 0 ? activeControllers : pool.filter((u) => (u.role === 'admin' || u.role === 'super_admin') && u.isActive);
+
+  if (eligible.length === 0) return null;
+  if (eligible.length === 1) return eligible[0];
+
+  // Distribuir pelo controller com menor carga ativa (pedidos em aberto / não entregues)
+  const openLoads = new Map<string, number>();
+  eligible.forEach((u) => openLoads.set(u.id, 0));
+
+  existingOrders.forEach((o) => {
+    if (o.status !== 'entregue' && o.status !== 'cancelado') {
+      const cid = o.assignedControllerId || o.controllerId;
+      if (cid && openLoads.has(cid)) {
+        openLoads.set(cid, (openLoads.get(cid) || 0) + 1);
+      }
+    }
+  });
+
+  let selected = eligible[0];
+  let minLoad = openLoads.get(selected.id) || 0;
+
+  for (const u of eligible) {
+    const load = openLoads.get(u.id) || 0;
+    if (load < minLoad) {
+      minLoad = load;
+      selected = u;
+    }
+  }
+
+  return selected;
+}
+
+export async function reassignOrderController(order: MarmitaOrder, newController: AppUser): Promise<void> {
+  const now = new Date().toISOString();
+  const rate = Number(newController.commissionRate || 0);
+  const commAmount = Number(((order.subtotalAmount * rate) / 100).toFixed(2));
+
+  const patch: Partial<MarmitaOrder> = {
+    controllerId: newController.id,
+    controllerName: newController.name,
+    assignedControllerId: newController.id,
+    assignedControllerName: newController.name,
+    controllerCommissionRate: rate,
+    commissionAmount: commAmount,
     updatedAt: now,
   };
 
