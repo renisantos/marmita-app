@@ -155,7 +155,13 @@ export const MenuPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-dvh bg-slate-50 dark:bg-[#020617] pb-[calc(146px+env(safe-area-inset-bottom,0px))] transition-colors">
+    <div
+      className={`min-h-dvh bg-slate-50 dark:bg-[#020617] ${
+        selectedCount > 0
+          ? "pb-[calc(146px+env(safe-area-inset-bottom,0px))]"
+          : "pb-[calc(76px+env(safe-area-inset-bottom,0px))]"
+      } transition-colors not-italic`}
+    >
       <AppHeader
         title="Ementa"
         subtitle="Marmitas frescas e equilibradas do dia"
@@ -327,42 +333,54 @@ export const MenuPage: React.FC = () => {
         )}
       </main>
 
-      {/* Rodapé fixo acima da Bottom Tab Bar */}
-      <div className="fixed inset-x-0 bottom-[calc(58px+env(safe-area-inset-bottom,0px))] z-30 border-t border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-[#020617]/95 px-4 py-3 backdrop-blur-xl transition-colors">
-        <div className="mx-auto max-w-2xl">
-          <div className="mb-2 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
-            <span className="tabular-nums font-medium">
-              {selectedCount === 0
-                ? 'Nenhuma marmita selecionada'
-                : `${selectedCount} ${selectedCount === 1 ? 'item selecionado' : 'itens selecionados'}`}
-            </span>
-            <span className="tabular-nums font-bold text-slate-900 dark:text-white">
-              Subtotal: {formatEur(selectedSubtotal)}
-            </span>
-          </div>
+      {/* Rodapé dinâmico de encomenda quando há marmitas selecionadas */}
+      {selectedCount > 0 && (
+        <div className="fixed inset-x-0 bottom-[calc(58px+env(safe-area-inset-bottom,0px))] z-30 border-t border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-[#020617]/95 px-4 py-3 backdrop-blur-xl shadow-lg transition-all not-italic">
+          <div className="mx-auto max-w-2xl">
+            <div className="mb-2 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
+              <span className="tabular-nums font-semibold flex items-center gap-1.5">
+                <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-orange-600 text-[10px] font-bold text-white px-1">
+                  {selectedCount}
+                </span>
+                <span>{selectedCount === 1 ? "marmita selecionada" : "marmitas selecionadas"}</span>
+              </span>
+              <div className="flex items-center gap-2.5">
+                <span className="tabular-nums font-extrabold text-sm text-slate-900 dark:text-white">
+                  Subtotal: {formatEur(selectedSubtotal)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setQuantities({})}
+                  className="text-[10px] font-bold text-slate-400 hover:text-rose-500 dark:hover:text-rose-400 cursor-pointer"
+                >
+                  Limpar
+                </button>
+              </div>
+            </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              disabled={savingDraft}
-              onClick={handleSaveDraft}
-              className="flex items-center justify-center gap-2 rounded-2xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-3 text-sm font-bold text-slate-800 dark:text-white transition active:scale-[0.98] disabled:opacity-50"
-            >
-              <BookmarkCheck className="h-4 w-4 text-orange-600 dark:text-orange-500" />
-              <span>{savingDraft ? 'A guardar...' : 'Salvar'}</span>
-            </button>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={savingDraft}
+                onClick={handleSaveDraft}
+                className="flex items-center justify-center gap-2 rounded-2xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-2.5 text-xs font-bold text-slate-800 dark:text-white transition active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+              >
+                <BookmarkCheck className="h-4 w-4 text-orange-600 dark:text-orange-500" />
+                <span>{savingDraft ? "A guardar..." : "Salvar"}</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={handleAddToCart}
-              className="flex items-center justify-center gap-2 rounded-2xl bg-orange-600 px-4 py-3 text-sm font-bold text-white shadow-sm transition active:scale-[0.98]"
-            >
-              <ShoppingBag className="h-4 w-4" />
-              <span>Pedir</span>
-            </button>
+              <button
+                type="button"
+                onClick={handleAddToCart}
+                className="flex items-center justify-center gap-2 rounded-2xl bg-orange-600 hover:bg-orange-500 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition active:scale-[0.98] cursor-pointer"
+              >
+                <ShoppingBag className="h-4 w-4" />
+                <span>Pedir</span>
+              </button>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       <DishFormModal
         isOpen={isDishModalOpen}

@@ -8,6 +8,7 @@ import {
   type FrequentCustomer,
 } from '../utils/frequentCustomers';
 import { sanitizeFirestoreData } from '../utils/firestoreSanitize';
+import { ensureActiveFirestoreSession } from '../services/sessionAuth';
 import { Search, Phone, MapPin, Edit2, ShoppingBag, X, UserPlus, HandCoins, AlertTriangle } from 'lucide-react';
 import { formatEur } from '../utils/format';
 import { useAuth } from '../contexts/AuthContext';
@@ -77,6 +78,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
     if (!docId || !db) return;
 
     try {
+      await ensureActiveFirestoreSession(user);
       const payload = sanitizeFirestoreData({
         name: editingCustomer.name.trim(),
         phone: editingCustomer.phone || '',
@@ -103,6 +105,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
     if (!db) return;
 
     try {
+      await ensureActiveFirestoreSession(user);
       const customerDoc = sanitizeFirestoreData({
         name: newName.trim(),
         phone: cleanPhone,

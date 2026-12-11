@@ -1,14 +1,15 @@
-import React from 'react';
-import { NavLink } from 'react-router-dom';
+import React, { useMemo } from "react";
+import { NavLink } from "react-router-dom";
 import {
   UtensilsCrossed,
   ShoppingBag,
   ClipboardList,
   BarChart3,
-} from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
-import { useCart } from '../contexts/CartContext';
-import { useToast } from '../contexts/ToastContext';
+  Users,
+} from "lucide-react";
+import { useAuth } from "../contexts/AuthContext";
+import { useCart } from "../contexts/CartContext";
+import { useToast } from "../contexts/ToastContext";
 
 interface TabItem {
   to: string;
@@ -18,24 +19,42 @@ interface TabItem {
 }
 
 export const BottomTabBar: React.FC = () => {
-  const { isClient, isStaff } = useAuth();
+  const { user, isClient, isStaff, isController, isAdmin, isSuperAdmin } = useAuth();
   const { totalItems } = useCart();
   const { triggerHaptic } = useToast();
 
-  const tabs: TabItem[] = [
-    { to: '/menu', label: 'Ementa', icon: UtensilsCrossed },
-    { to: '/cart', label: 'Carrinho', icon: ShoppingBag, badge: totalItems },
-    { to: '/orders', label: 'Pedidos', icon: ClipboardList },
-  ];
+  const tabs: TabItem[] = useMemo(() => {
+    // Para clientes finais (modo loja/consumidor)
+    if (isClient || !user) {
+      return [
+        { to: "/menu", label: "Ementa", icon: UtensilsCrossed },
+        { to: "/cart", label: "Carrinho", icon: ShoppingBag, badge: totalItems > 0 ? totalItems : undefined },
+        { to: "/orders", label: "Pedidos", icon: ClipboardList },
+      ];
+    }
 
-  if (!isClient && !isStaff) {
-    tabs.push({ to: '/stats', label: 'Operação', icon: BarChart3 });
-  }
+    // Para pessoal de cozinha/estafeta (modo KDS/estafeta)
+    if (isStaff) {
+      return [
+        { to: "/orders", label: "Pedidos", icon: ClipboardList },
+        { to: "/menu", label: "Ementa", icon: UtensilsCrossed },
+      ];
+    }
+
+    // Para super_admin, admin e controller (gestão operacional e administrativa completa)
+    return [
+      { to: "/orders", label: "Pedidos", icon: ClipboardList },
+      { to: "/customers", label: "Clientes", icon: Users },
+      { to: "/menu", label: "Ementa", icon: UtensilsCrossed },
+      { to: "/stats", label: isAdmin || isSuperAdmin ? "Finanças" : "Operação", icon: BarChart3 },
+      { to: "/cart", label: "Carrinho", icon: ShoppingBag, badge: totalItems > 0 ? totalItems : undefined },
+    ];
+  }, [user, isClient, isStaff, isController, isAdmin, isSuperAdmin, totalItems]);
 
   return (
     <nav
       aria-label="Navegação principal"
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-[#020617]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl transition-colors"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-[#020617]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl transition-colors not-italic"
     >
       <div
         className="mx-auto grid max-w-2xl"
@@ -51,26 +70,25 @@ export const BottomTabBar: React.FC = () => {
               className={({ isActive }) =>
                 `relative flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-semibold transition-colors ${
                   isActive
-                    ? 'text-orange-600 dark:text-orange-500'
-                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                    ? "text-orange-600 dark:text-orange-500 font-bold"
+                    : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
                 }`
               }
             >
               {({ isActive }) => (
                 <>
                   <div className="relative">
-                    <Icon
-                      className={`h-5 w-5 transition-transform ${
-                        isActive ? 'scale-105 stroke-[2.2]' : 'stroke-[1.8]'
-                      }`}
-                    />
-                    {typeof tab.badge === 'number' && tab.badge > 0 && (
-                      <span className="tabular-nums absolute -right-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-orange-600 dark:bg-orange-500 px-1 text-[10px] font-bold text-white shadow-xs">
-                        {tab.badge > 99 ? '99+' : tab.badge}
+                    <Icon className="h-5 w-5" />
+                    {tab.badge !== undefined && tab.badge > 0 && (
+                      <span className="tabular-nums absolute -top-1.5 -right-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-orange-600 px-1 text-[9px] font-extrabold text-white">
+                        {tab.badge > 99 ? "99+" : tab.badge}
                       </span>
                     )}
                   </div>
-                  <span className="truncate">{tab.label}</span>
+                  <span className="truncate leading-none">{tab.label}</span>
+                  {isActive && (
+                    <span className="absolute bottom-1 h-0.5 w-6 rounded-full bg-orange-600 dark:bg-orange-500" />
+                  )}
                 </>
               )}
             </NavLink>

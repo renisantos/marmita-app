@@ -11,7 +11,7 @@ import { OrdersPage } from './pages/OrdersPage';
 import { StatsPage } from './pages/StatsPage';
 
 const AppShell: React.FC = () => {
-  const { user, loading, isClient, isStaff } = useAuth();
+  const { user, loading, isClient, isStaff, isController, isAdmin, isSuperAdmin } = useAuth();
 
   if (loading) {
     return (
@@ -28,10 +28,14 @@ const AppShell: React.FC = () => {
     return <LoginPage />;
   }
 
+  const isManagement = isController || isAdmin || isSuperAdmin;
+  const initialRedirect = isManagement || isStaff ? '/orders' : '/menu';
+
   return (
     <CartProvider>
       <div className="min-h-dvh bg-slate-50 dark:bg-[#020617] transition-colors">
         <Routes>
+          <Route path="/" element={<Navigate to={initialRedirect} replace />} />
           <Route path="/menu" element={<MenuPage />} />
           <Route path="/cart" element={<CartPage />} />
           <Route path="/orders" element={<OrdersPage />} />
@@ -43,7 +47,7 @@ const AppShell: React.FC = () => {
             path="/customers"
             element={(!isClient && !isStaff) ? <StatsPage defaultTab="customers" /> : <Navigate to="/menu" replace />}
           />
-          <Route path="*" element={<Navigate to="/menu" replace />} />
+          <Route path="*" element={<Navigate to={initialRedirect} replace />} />
         </Routes>
         <BottomTabBar />
       </div>

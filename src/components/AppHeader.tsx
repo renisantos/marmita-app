@@ -13,7 +13,7 @@ interface AppHeaderProps {
 }
 
 export const AppHeader: React.FC<AppHeaderProps> = ({ title, subtitle, rightSlot }) => {
-  const { user, signOut } = useAuth();
+  const { user, signOut, isSuperAdmin, isAdmin } = useAuth();
   const { isDark, setTheme } = useTheme();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
@@ -55,11 +55,11 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ title, subtitle, rightSlot
                   {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
                 </button>
 
-                <div className="hidden sm:flex flex-col items-end mr-1">
-                  <span className="text-[13px] font-bold text-slate-900 dark:text-white leading-none">
+                <div className="flex flex-col items-end mr-1">
+                  <span className="text-[11px] sm:text-[13px] font-bold text-slate-900 dark:text-white leading-none truncate max-w-[100px] sm:max-w-none">
                     {user.name}
                   </span>
-                  <span className="inline-flex items-center gap-0.5 text-[9px] font-bold uppercase tracking-wider text-orange-600 dark:text-orange-500">
+                  <span className="inline-flex items-center gap-0.5 text-[8px] sm:text-[9px] font-bold uppercase tracking-wider text-orange-600 dark:text-orange-500">
                     <ShieldCheck className="h-2.5 w-2.5" />
                     {ROLE_LABELS[user.role]}
                   </span>
@@ -74,14 +74,17 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ title, subtitle, rightSlot
                   <LogOut className="h-4 w-4" />
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => setIsSettingsOpen(true)}
-                  className="p-2 rounded-full hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 transition-colors"
-                  aria-label="Definições"
-                >
-                  <Settings className="h-4 w-4" />
-                </button>
+                {(isSuperAdmin || isAdmin) && (
+                  <button
+                    type="button"
+                    onClick={() => setIsSettingsOpen(true)}
+                    className="p-2 rounded-full hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+                    aria-label="Definições e Gestão"
+                    title="Definições e Gestão"
+                  >
+                    <Settings className="h-4 w-4" />
+                  </button>
+                )}
               </div>
             )}
           </div>

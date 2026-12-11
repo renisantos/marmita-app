@@ -43,6 +43,10 @@ type PeriodFilter = 'today' | '7days' | 'month' | 'all';
 
 export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ defaultTab = 'metrics' }) => {
   const [activeOperationalTab, setActiveOperationalTab] = useState<'metrics' | 'customers'>(defaultTab);
+
+  useEffect(() => {
+    setActiveOperationalTab(defaultTab);
+  }, [defaultTab]);
   const [selectedCustomer, setSelectedCustomer] = useState<FrequentCustomer | null>(null);
   const [isManualOrderOpen, setIsManualOrderOpen] = useState(false);
   const navigate = useNavigate();
