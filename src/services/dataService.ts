@@ -1,0 +1,1059 @@
+import { signInAnonymously, signOut } from 'firebase/auth';
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  orderBy,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { auth, db, isFirebaseConfigured } from './firebase';
+import { DISH_ICON_PRESETS } from '../config/dishAssets';
+import { SEED_MENU, SEED_ORDERS, SEED_USERS, SUPER_ADMIN_ACCESS_KEY } from './seedData';
+import type {
+  AppUser,
+  CartItem,
+  DishIconItem,
+  DraftState,
+  MarmitaDish,
+  MarmitaOrder,
+  OrderStatus,
+  UserRole,
+  EcommerceSettings,
+  PromoCode,
+  Review,
+  SavedForLaterItem,
+  DeliveryMode,
+  PaymentMethod
+} from '../types';
+import { isValidAccessKeyFormat } from '../utils/format';
+
+// ---------------------------------------------------------------------------
+// Local Demo Store (usado automaticamente quando .env Firebase não está ativo)
+// ---------------------------------------------------------------------------
+const LS_KEYS = {
+  users: 'marmita_app_users_v1',
+  menu: 'marmita_app_menu_v1',
+  orders: 'marmita_app_orders_v1',
+  drafts: 'marmita_app_drafts_v1',
+  dishIcons: 'marmita_app_dish_icons_v1',
+  activeUserId: 'marmita_app_active_user_id_v1',
+  rememberedKey: 'marmita_app_remembered_key_v1',
+  ecommerce: 'marmita_app_ecommerce_v1',
+  promoCodes: 'marmita_app_promo_codes_v1',
+  reviews: 'marmita_app_reviews_v1',
+  savedForLater: 'marmita_app_saved_v1',
+} as const;
+
+// ---------------------------------------------------------------------------
+// "Lembrar chave": guarda a chave apenas para pré-preencher o login.
+// Enquanto estiver ativo, a app NÃO faz login automático.
+// ---------------------------------------------------------------------------
+export function getRememberedKey(): string | null {
+  try {
+    return localStorage.getItem(LS_KEYS.rememberedKey);
+  } catch {
+    return null;
+  }
+}
+
+export function setRememberedKey(key: string | null): void {
+  try {
+    if (key) {
+      localStorage.setItem(LS_KEYS.rememberedKey, key);
+    } else {
+      localStorage.removeItem(LS_KEYS.rememberedKey);
+    }
+  } catch {
+    // Armazenamento indisponível (ex.: modo privado) – ignora
+  }
+}
+
+const LOCAL_EVENT = 'marmita-local-store-updated';
+
+function emitLocalUpdate() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(LOCAL_EVENT));
+  }
+}
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson<T>(key: string, value: T) {
+  localStorage.setItem(key, JSON.stringify(value));
+  emitLocalUpdate();
+}
+
+function ensureLocalSeeded() {
+  if (!localStorage.getItem(LS_KEYS.users)) {
+    writeJson(LS_KEYS.users, SEED_USERS);
+  }
+  if (!localStorage.getItem(LS_KEYS.menu)) {
+    writeJson(LS_KEYS.menu, SEED_MENU);
+  }
+  if (!localStorage.getItem(LS_KEYS.orders)) {
+    writeJson(LS_KEYS.orders, SEED_ORDERS);
+  }
+  if (!localStorage.getItem(LS_KEYS.ecommerce)) {
+    writeJson<EcommerceSettings>(LS_KEYS.ecommerce, {
+      deliveryFee: 2.5,
+      minOrderValue: 10,
+      freeDeliveryThreshold: 25,
+      activeTimeWindows: ['Almoço (12:00 - 13:30)', 'Jantar (19:30 - 21:00)'],
+    });
+  }
+  if (!localStorage.getItem(LS_KEYS.dishIcons)) {
+    const initialIcons: DishIconItem[] = DISH_ICON_PRESETS.map((p) => ({
+      id: p.id,
+      label: p.label,
+      url: p.url,
+      isDefault: true,
+      createdAt: new Date().toISOString(),
+    }));
+    writeJson(LS_KEYS.dishIcons, initialIcons);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Bootstrap inicial no Firestore (no primeiro login com Admin781182)
+// ---------------------------------------------------------------------------
+async function bootstrapFirestoreOnSuperAdmin(uid: string): Promise<AppUser> {
+  if (!db) throw new Error('Firestore não inicializado.');
+
+  const now = new Date().toISOString();
+  const rootRef = doc(db, 'users', 'super_admin_root');
+  const rootSnap = await getDoc(rootRef);
+
+  const superAdminData: AppUser = rootSnap.exists()
+    ? ({ id: rootSnap.id, ...(rootSnap.data() as Omit<AppUser, 'id'>) })
+    : {
+        ...SEED_USERS[0],
+        authUid: uid,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+  if (!rootSnap.exists()) {
+    await setDoc(rootRef, {
+      ...superAdminData,
+      authUid: uid,
+    });
+  } else if (superAdminData.authUid !== uid) {
+    await updateDoc(rootRef, { authUid: uid, updatedAt: now });
+  }
+
+  await setDoc(
+    doc(db, 'access_keys', SUPER_ADMIN_ACCESS_KEY),
+    {
+      userId: 'super_admin_root',
+      role: 'super_admin',
+      isActive: true,
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+
+  await setDoc(doc(db, 'sessions', uid), {
+    userId: 'super_admin_root',
+    role: 'super_admin',
+    accessKey: SUPER_ADMIN_ACCESS_KEY,
+    isActive: true,
+    updatedAt: now,
+  });
+
+  // Seed de utilizadores de demonstração e ementa inicial se ainda não existirem
+  const existingUsersSnap = await getDocs(collection(db, 'users'));
+  if (existingUsersSnap.size <= 1) {
+    for (const seedUser of SEED_USERS.slice(1)) {
+      await setDoc(doc(db, 'users', seedUser.id), seedUser, { merge: true });
+      await setDoc(
+        doc(db, 'access_keys', seedUser.accessKey),
+        {
+          userId: seedUser.id,
+          role: seedUser.role,
+          isActive: seedUser.isActive,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    }
+  }
+
+  const existingMenuSnap = await getDocs(collection(db, 'menu'));
+  if (existingMenuSnap.empty) {
+    for (const dish of SEED_MENU) {
+      await setDoc(doc(db, 'menu', dish.id), dish);
+    }
+  }
+
+  const existingOrdersSnap = await getDocs(collection(db, 'orders'));
+  if (existingOrdersSnap.empty) {
+    for (const { id: orderId, ...orderPayload } of SEED_ORDERS) {
+      await setDoc(doc(db, 'orders', orderId), orderPayload);
+    }
+  }
+
+  const existingIconsSnap = await getDocs(collection(db, 'dish_icons'));
+  if (existingIconsSnap.empty) {
+    for (const preset of DISH_ICON_PRESETS) {
+      await setDoc(doc(db, 'dish_icons', preset.id), {
+        label: preset.label,
+        url: preset.url,
+        isDefault: true,
+        createdAt: now,
+      });
+    }
+  }
+
+  return { ...superAdminData, authUid: uid };
+}
+
+// ---------------------------------------------------------------------------
+// Autenticação com Chave de Acesso + Firebase Anonymous Auth
+// ---------------------------------------------------------------------------
+export async function loginWithAccessKey(rawKey: string): Promise<AppUser> {
+  const accessKey = rawKey.trim();
+  if (!isValidAccessKeyFormat(accessKey)) {
+    throw new Error('Chave de acesso inválida.');
+  }
+
+  if (isFirebaseConfigured && auth && db) {
+    const cred = await signInAnonymously(auth);
+    const uid = cred.user.uid;
+    const now = new Date().toISOString();
+
+    if (accessKey === SUPER_ADMIN_ACCESS_KEY) {
+      const superUser = await bootstrapFirestoreOnSuperAdmin(uid);
+      localStorage.setItem(LS_KEYS.activeUserId, superUser.id);
+      return superUser;
+    }
+
+    const keySnap = await getDoc(doc(db, 'access_keys', accessKey));
+    if (!keySnap.exists()) {
+      await signOut(auth);
+      throw new Error('Chave de acesso não encontrada.');
+    }
+
+    const keyData = keySnap.data() as {
+      userId: string;
+      role: UserRole;
+      isActive: boolean;
+    };
+
+    if (!keyData.isActive) {
+      await signOut(auth);
+      throw new Error('Este acesso encontra-se desativado. Contacte o administrador.');
+    }
+
+    await setDoc(doc(db, 'sessions', uid), {
+      userId: keyData.userId,
+      role: keyData.role,
+      accessKey,
+      isActive: true,
+      updatedAt: now,
+    });
+
+    const userRef = doc(db, 'users', keyData.userId);
+    const userSnap = await getDoc(userRef);
+    if (!userSnap.exists()) {
+      await signOut(auth);
+      throw new Error('Perfil de utilizador não encontrado.');
+    }
+
+    const userObj = { id: userSnap.id, ...(userSnap.data() as Omit<AppUser, 'id'>) };
+    if (!userObj.isActive) {
+      await signOut(auth);
+      throw new Error('Este utilizador está desativado.');
+    }
+
+    // Vincula o authUid anónimo ao perfil quando possível
+    await updateDoc(userRef, { authUid: uid, updatedAt: now }).catch(() => undefined);
+
+    localStorage.setItem(LS_KEYS.activeUserId, userObj.id);
+    return { ...userObj, authUid: uid };
+  }
+
+  // Modo Demonstração Local
+  ensureLocalSeeded();
+  const users = readJson<AppUser[]>(LS_KEYS.users, SEED_USERS);
+  const found = users.find((u) => u.accessKey === accessKey);
+  if (!found) {
+    throw new Error('Chave de acesso não encontrada.');
+  }
+  if (!found.isActive) {
+    throw new Error('Este utilizador está desativado.');
+  }
+  localStorage.setItem(LS_KEYS.activeUserId, found.id);
+  return found;
+}
+
+export async function restoreSavedSession(): Promise<AppUser | null> {
+  const savedUserId = localStorage.getItem(LS_KEYS.activeUserId);
+  if (!savedUserId) return null;
+
+  if (isFirebaseConfigured && auth && db) {
+    const firebaseUser = auth.currentUser;
+    if (!firebaseUser) return null;
+
+    const sessionSnap = await getDoc(doc(db, 'sessions', firebaseUser.uid));
+    if (!sessionSnap.exists()) return null;
+
+    const sessionData = sessionSnap.data() as { userId: string; isActive: boolean };
+    if (!sessionData.isActive) return null;
+
+    const userSnap = await getDoc(doc(db, 'users', sessionData.userId));
+    if (!userSnap.exists()) return null;
+
+    const userObj = { id: userSnap.id, ...(userSnap.data() as Omit<AppUser, 'id'>) };
+    return userObj.isActive ? userObj : null;
+  }
+
+  ensureLocalSeeded();
+  const users = readJson<AppUser[]>(LS_KEYS.users, SEED_USERS);
+  const found = users.find((u) => u.id === savedUserId && u.isActive) || null;
+  return found;
+}
+
+export async function logoutSession(): Promise<void> {
+  localStorage.removeItem(LS_KEYS.activeUserId);
+  if (isFirebaseConfigured && auth) {
+    const uid = auth.currentUser?.uid;
+    if (db && uid) {
+      await deleteDoc(doc(db, 'sessions', uid)).catch(() => undefined);
+    }
+    await signOut(auth).catch(() => undefined);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Configurações de Logística (Ecommerce Settings)
+// ---------------------------------------------------------------------------
+export async function getEcommerceSettings(): Promise<EcommerceSettings> {
+  const defaultSettings: EcommerceSettings = {
+    deliveryFee: 0,
+    minOrderValue: 0,
+    freeDeliveryThreshold: 0,
+    activeTimeWindows: [],
+  };
+
+  if (isFirebaseConfigured && db) {
+    const snap = await getDoc(doc(db, 'settings', 'ecommerce'));
+    if (snap.exists()) {
+      return snap.data() as EcommerceSettings;
+    }
+    return defaultSettings;
+  }
+
+  ensureLocalSeeded();
+  return readJson<EcommerceSettings>(LS_KEYS.ecommerce, defaultSettings);
+}
+
+export async function saveEcommerceSettings(settings: EcommerceSettings): Promise<void> {
+  if (isFirebaseConfigured && db) {
+    await setDoc(doc(db, 'settings', 'ecommerce'), settings, { merge: true });
+    return;
+  }
+
+  writeJson(LS_KEYS.ecommerce, settings);
+}
+
+// ---------------------------------------------------------------------------
+// Ementa (Menu)
+// ---------------------------------------------------------------------------
+export function subscribeMenu(onChange: (dishes: MarmitaDish[]) => void): () => void {
+  if (isFirebaseConfigured && db) {
+    const q = query(collection(db, 'menu'), orderBy('sortOrder', 'asc'));
+    return onSnapshot(q, (snap) => {
+      const items = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<MarmitaDish, 'id'>),
+      }));
+      onChange(items);
+    });
+  }
+
+  ensureLocalSeeded();
+  const emit = () => {
+    const items = readJson<MarmitaDish[]>(LS_KEYS.menu, SEED_MENU).sort(
+      (a, b) => a.sortOrder - b.sortOrder
+    );
+    onChange(items);
+  };
+  emit();
+  window.addEventListener(LOCAL_EVENT, emit);
+  return () => window.removeEventListener(LOCAL_EVENT, emit);
+}
+
+export async function saveDish(dish: Omit<MarmitaDish, 'id'> & { id?: string }): Promise<void> {
+  const dishId = dish.id || `dish-${Date.now()}`;
+  const payload: MarmitaDish = {
+    id: dishId,
+    name: dish.name.trim(),
+    description: dish.description.trim(),
+    price: Number(dish.price),
+    calories: dish.calories ?? null,
+    proteinGrams: dish.proteinGrams ?? null,
+    iconUrl: dish.iconUrl,
+    category: dish.category || 'Tradicional',
+    available: dish.available,
+    sortOrder: dish.sortOrder,
+  };
+
+  if (isFirebaseConfigured && db) {
+    await setDoc(doc(db, 'menu', dishId), payload, { merge: true });
+    return;
+  }
+
+  ensureLocalSeeded();
+  const current = readJson<MarmitaDish[]>(LS_KEYS.menu, SEED_MENU);
+  const exists = current.some((d) => d.id === dishId);
+  const next = exists
+    ? current.map((d) => (d.id === dishId ? payload : d))
+    : [...current, payload];
+  writeJson(LS_KEYS.menu, next);
+}
+
+export async function deleteDish(dishId: string): Promise<void> {
+  if (isFirebaseConfigured && db) {
+    await deleteDoc(doc(db, 'menu', dishId));
+    return;
+  }
+  ensureLocalSeeded();
+  const current = readJson<MarmitaDish[]>(LS_KEYS.menu, SEED_MENU);
+  const next = current.filter((d) => d.id !== dishId);
+  writeJson(LS_KEYS.menu, next);
+}
+
+// ---------------------------------------------------------------------------
+// Biblioteca de Ícones de Marmitas (Super Admin)
+// ---------------------------------------------------------------------------
+export function subscribeDishIcons(
+  onChange: (icons: DishIconItem[]) => void
+): () => void {
+  if (isFirebaseConfigured && db) {
+    const q = query(collection(db, 'dish_icons'), orderBy('createdAt', 'asc'));
+    return onSnapshot(
+      q,
+      (snap) => {
+        const items: DishIconItem[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<DishIconItem, 'id'>),
+        }));
+        onChange(items);
+      },
+      () => {
+        // Fallback em caso de leitura inicial antes do bootstrap
+        onChange(
+          DISH_ICON_PRESETS.map((p) => ({
+            id: p.id,
+            label: p.label,
+            url: p.url,
+            isDefault: true,
+          }))
+        );
+      }
+    );
+  }
+
+  ensureLocalSeeded();
+  const emit = () => {
+    const icons = readJson<DishIconItem[]>(LS_KEYS.dishIcons, []);
+    onChange(icons);
+  };
+  emit();
+  window.addEventListener(LOCAL_EVENT, emit);
+  return () => window.removeEventListener(LOCAL_EVENT, emit);
+}
+
+export async function addDishIcon(label: string, url: string): Promise<DishIconItem> {
+  const cleanUrl = url.trim();
+  if (!cleanUrl) {
+    throw new Error('Forneça uma imagem ou URL válido para o ícone.');
+  }
+  const cleanLabel = label.trim() || 'Ícone personalizado';
+  const iconId = `icon-${Date.now()}`;
+  const payload: DishIconItem = {
+    id: iconId,
+    label: cleanLabel,
+    url: cleanUrl,
+    isDefault: false,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (isFirebaseConfigured && db) {
+    await setDoc(doc(db, 'dish_icons', iconId), {
+      label: payload.label,
+      url: payload.url,
+      isDefault: false,
+      createdAt: payload.createdAt,
+    });
+    return payload;
+  }
+
+  ensureLocalSeeded();
+  const current = readJson<DishIconItem[]>(LS_KEYS.dishIcons, []);
+  writeJson(LS_KEYS.dishIcons, [...current, payload]);
+  return payload;
+}
+
+export async function deleteDishIcon(iconId: string): Promise<void> {
+  if (isFirebaseConfigured && db) {
+    await deleteDoc(doc(db, 'dish_icons', iconId));
+    return;
+  }
+
+  ensureLocalSeeded();
+  const current = readJson<DishIconItem[]>(LS_KEYS.dishIcons, []);
+  writeJson(
+    LS_KEYS.dishIcons,
+    current.filter((item) => item.id !== iconId)
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Guardar para Mais Tarde (Saved for Later)
+// ---------------------------------------------------------------------------
+export function subscribeSavedForLater(
+  userId: string,
+  onChange: (items: SavedForLaterItem[]) => void
+): () => void {
+  if (isFirebaseConfigured && db) {
+    const q = query(
+      collection(db, 'saved_for_later'),
+      where('userId', '==', userId),
+      orderBy('createdAt', 'desc')
+    );
+    return onSnapshot(q, (snap) => {
+      const items = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<SavedForLaterItem, 'id'>),
+      }));
+      onChange(items);
+    });
+  }
+
+  ensureLocalSeeded();
+  const emit = () => {
+    const all = readJson<SavedForLaterItem[]>(LS_KEYS.savedForLater, []);
+    onChange(all.filter((i) => i.userId === userId).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
+  };
+  emit();
+  window.addEventListener(LOCAL_EVENT, emit);
+  return () => window.removeEventListener(LOCAL_EVENT, emit);
+}
+
+export async function addSavedForLater(item: Omit<SavedForLaterItem, 'id' | 'createdAt'>): Promise<void> {
+  const payload: Omit<SavedForLaterItem, 'id'> = {
+    ...item,
+    createdAt: new Date().toISOString(),
+  };
+
+  const id = `saved_${item.userId}_${item.dishId}`; // deterministic id
+  
+  ensureLocalSeeded();
+  const current = readJson<SavedForLaterItem[]>(LS_KEYS.savedForLater, []);
+  if (!current.some((i) => i.dishId === item.dishId && i.userId === item.userId)) {
+    writeJson(LS_KEYS.savedForLater, [{ id, ...payload }, ...current]);
+  }
+
+  if (isFirebaseConfigured && db) {
+    await setDoc(doc(db, 'saved_for_later', id), payload, { merge: true });
+  }
+}
+
+export async function removeSavedForLater(id: string): Promise<void> {
+  ensureLocalSeeded();
+  const current = readJson<SavedForLaterItem[]>(LS_KEYS.savedForLater, []);
+  writeJson(LS_KEYS.savedForLater, current.filter((i) => i.id !== id));
+  
+  if (isFirebaseConfigured && db) {
+    await deleteDoc(doc(db, 'saved_for_later', id));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rascunhos (Drafts)
+// ---------------------------------------------------------------------------
+export async function loadDraft(userId: string): Promise<DraftState | null> {
+  if (isFirebaseConfigured && db) {
+    const snap = await getDoc(doc(db, 'drafts', userId));
+    if (snap.exists()) {
+      return snap.data() as DraftState;
+    }
+  }
+  const drafts = readJson<Record<string, DraftState>>(LS_KEYS.drafts, {});
+  return drafts[userId] || null;
+}
+
+export interface SaveDraftPatch {
+  items?: CartItem[];
+  menuItems?: CartItem[];
+  selectedClientId?: string;
+  notes?: string;
+}
+
+export async function saveDraft(
+  userId: string,
+  patch: SaveDraftPatch
+): Promise<DraftState> {
+  const existing = await loadDraft(userId).catch(() => null);
+  const draft: DraftState = {
+    userId,
+    items: patch.items !== undefined ? patch.items : existing?.items || [],
+    menuItems: patch.menuItems !== undefined ? patch.menuItems : existing?.menuItems || [],
+    selectedClientId:
+      patch.selectedClientId !== undefined
+        ? patch.selectedClientId
+        : existing?.selectedClientId || '',
+    notes: patch.notes !== undefined ? patch.notes : existing?.notes || '',
+    updatedAt: new Date().toISOString(),
+  };
+
+  const drafts = readJson<Record<string, DraftState>>(LS_KEYS.drafts, {});
+  drafts[userId] = draft;
+  writeJson(LS_KEYS.drafts, drafts);
+
+  if (isFirebaseConfigured && db) {
+    await setDoc(doc(db, 'drafts', userId), draft, { merge: true });
+  }
+  return draft;
+}
+
+// ---------------------------------------------------------------------------
+// Utilizadores & RBAC
+// ---------------------------------------------------------------------------
+export function subscribeUsers(
+  currentUser: AppUser,
+  onChange: (users: AppUser[]) => void
+): () => void {
+  const isManager = currentUser.role === 'super_admin' || currentUser.role === 'admin';
+
+  if (isFirebaseConfigured && db) {
+    const usersCol = collection(db, 'users');
+    const q = isManager
+      ? query(usersCol, orderBy('createdAt', 'asc'))
+      : currentUser.role === 'controller'
+        ? query(usersCol, where('role', '==', 'user'), where('isActive', '==', true))
+        : null;
+
+    if (!q) {
+      onChange([currentUser]);
+      return () => undefined;
+    }
+
+    return onSnapshot(q, (snap) => {
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<AppUser, 'id'>),
+      }));
+      onChange(list);
+    });
+  }
+
+  ensureLocalSeeded();
+  const emit = () => {
+    const list = readJson<AppUser[]>(LS_KEYS.users, SEED_USERS);
+    if (isManager) {
+      onChange(list);
+    } else if (currentUser.role === 'controller') {
+      onChange(list.filter((u) => u.role === 'user' && u.isActive));
+    } else {
+      onChange(list.filter((u) => u.id === currentUser.id));
+    }
+  };
+  emit();
+  window.addEventListener(LOCAL_EVENT, emit);
+  return () => window.removeEventListener(LOCAL_EVENT, emit);
+}
+
+export async function createAppUser(input: {
+  name: string;
+  phone: string;
+  role: UserRole;
+  accessKey: string;
+  commissionRate: number;
+}): Promise<AppUser> {
+  const cleanKey = input.accessKey.trim();
+  if (!isValidAccessKeyFormat(cleanKey) || cleanKey === SUPER_ADMIN_ACCESS_KEY) {
+    throw new Error('A chave deve seguir o formato MarmitaXXXXX.');
+  }
+
+  const now = new Date().toISOString();
+  const userId = `usr_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+  const newUser: AppUser = {
+    id: userId,
+    name: input.name.trim(),
+    phone: input.phone.trim(),
+    role: input.role,
+    accessKey: cleanKey,
+    commissionRate: Number(input.commissionRate) || 0,
+    isActive: true,
+    authUid: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  if (isFirebaseConfigured && db) {
+    const existingKey = await getDoc(doc(db, 'access_keys', cleanKey));
+    if (existingKey.exists()) {
+      throw new Error('Esta chave de acesso já existe. Gere uma nova.');
+    }
+
+    await setDoc(doc(db, 'users', userId), newUser);
+    await setDoc(doc(db, 'access_keys', cleanKey), {
+      userId,
+      role: newUser.role,
+      isActive: true,
+      updatedAt: now,
+    });
+    return newUser;
+  }
+
+  ensureLocalSeeded();
+  const users = readJson<AppUser[]>(LS_KEYS.users, SEED_USERS);
+  if (users.some((u) => u.accessKey === cleanKey)) {
+    throw new Error('Esta chave de acesso já existe. Gere uma nova.');
+  }
+  writeJson(LS_KEYS.users, [...users, newUser]);
+  return newUser;
+}
+
+export async function updateAppUser(
+  userId: string,
+  patch: Partial<Pick<AppUser, 'name' | 'phone' | 'role' | 'commissionRate' | 'isActive'>>
+): Promise<AppUser> {
+  const now = new Date().toISOString();
+
+  if (isFirebaseConfigured && db) {
+    const userRef = doc(db, 'users', userId);
+    const snap = await getDoc(userRef);
+    if (!snap.exists()) throw new Error('Utilizador não encontrado.');
+    const prev = { id: snap.id, ...(snap.data() as Omit<AppUser, 'id'>) };
+    const updated: AppUser = { ...prev, ...patch, updatedAt: now };
+
+    await updateDoc(userRef, { ...patch, updatedAt: now });
+
+    // Atualiza também o índice access_keys se role ou isActive mudaram
+    if (patch.role !== undefined || patch.isActive !== undefined) {
+      await setDoc(
+        doc(db, 'access_keys', prev.accessKey),
+        {
+          userId: prev.id,
+          role: updated.role,
+          isActive: updated.isActive,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    }
+
+    return updated;
+  }
+
+  ensureLocalSeeded();
+  const users = readJson<AppUser[]>(LS_KEYS.users, SEED_USERS);
+  let updatedUser: AppUser | null = null;
+  const next = users.map((u) => {
+    if (u.id !== userId) return u;
+    updatedUser = { ...u, ...patch, updatedAt: now };
+    return updatedUser;
+  });
+  if (!updatedUser) throw new Error('Utilizador não encontrado.');
+  writeJson(LS_KEYS.users, next);
+  return updatedUser;
+}
+
+// ---------------------------------------------------------------------------
+// Códigos Promocionais (Promo Codes)
+// ---------------------------------------------------------------------------
+export function subscribePromoCodes(
+  onChange: (codes: PromoCode[]) => void
+): () => void {
+  if (isFirebaseConfigured && db) {
+    const q = query(collection(db, 'promo_codes'), orderBy('createdAt', 'desc'));
+    return onSnapshot(q, (snap) => {
+      const items = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<PromoCode, 'id'>),
+      }));
+      onChange(items);
+    });
+  }
+
+  ensureLocalSeeded();
+  const emit = () => {
+    const all = readJson<PromoCode[]>(LS_KEYS.promoCodes, []);
+    onChange(all.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
+  };
+  emit();
+  window.addEventListener(LOCAL_EVENT, emit);
+  return () => window.removeEventListener(LOCAL_EVENT, emit);
+}
+
+export async function addPromoCode(code: Omit<PromoCode, 'id' | 'createdAt'>): Promise<PromoCode> {
+  const payload: Omit<PromoCode, 'id'> = {
+    ...code,
+    code: code.code.trim().toUpperCase(),
+    createdAt: new Date().toISOString(),
+  };
+
+  if (isFirebaseConfigured && db) {
+    const existing = await getDocs(query(collection(db, 'promo_codes'), where('code', '==', payload.code)));
+    if (!existing.empty) throw new Error('Código já existe.');
+    
+    const docRef = await addDoc(collection(db, 'promo_codes'), payload);
+    return { id: docRef.id, ...payload };
+  }
+
+  ensureLocalSeeded();
+  const current = readJson<PromoCode[]>(LS_KEYS.promoCodes, []);
+  if (current.some((c) => c.code === payload.code)) throw new Error('Código já existe.');
+  const id = `promo_${Date.now()}`;
+  const created = { id, ...payload };
+  writeJson(LS_KEYS.promoCodes, [created, ...current]);
+  return created;
+}
+
+export async function updatePromoCode(id: string, patch: Partial<PromoCode>): Promise<void> {
+  if (isFirebaseConfigured && db) {
+    await updateDoc(doc(db, 'promo_codes', id), patch);
+    return;
+  }
+  ensureLocalSeeded();
+  const current = readJson<PromoCode[]>(LS_KEYS.promoCodes, []);
+  writeJson(LS_KEYS.promoCodes, current.map((c) => c.id === id ? { ...c, ...patch } : c));
+}
+
+export async function deletePromoCode(id: string): Promise<void> {
+  if (isFirebaseConfigured && db) {
+    await deleteDoc(doc(db, 'promo_codes', id));
+    return;
+  }
+  ensureLocalSeeded();
+  const current = readJson<PromoCode[]>(LS_KEYS.promoCodes, []);
+  writeJson(LS_KEYS.promoCodes, current.filter((c) => c.id !== id));
+}
+
+// ---------------------------------------------------------------------------
+// Avaliações (Reviews)
+// ---------------------------------------------------------------------------
+export function subscribeReviews(
+  onChange: (reviews: Review[]) => void
+): () => void {
+  if (isFirebaseConfigured && db) {
+    const q = query(collection(db, 'reviews'), orderBy('createdAt', 'desc'));
+    return onSnapshot(q, (snap) => {
+      const items = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<Review, 'id'>),
+      }));
+      onChange(items);
+    });
+  }
+
+  ensureLocalSeeded();
+  const emit = () => {
+    const all = readJson<Review[]>(LS_KEYS.reviews, []);
+    onChange(all.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
+  };
+  emit();
+  window.addEventListener(LOCAL_EVENT, emit);
+  return () => window.removeEventListener(LOCAL_EVENT, emit);
+}
+
+export async function addReview(review: Omit<Review, 'id' | 'createdAt'>): Promise<void> {
+  const payload: Omit<Review, 'id'> = {
+    ...review,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (isFirebaseConfigured && db) {
+    await addDoc(collection(db, 'reviews'), payload);
+    return;
+  }
+
+  ensureLocalSeeded();
+  const current = readJson<Review[]>(LS_KEYS.reviews, []);
+  const id = `rev_${Date.now()}`;
+  writeJson(LS_KEYS.reviews, [{ id, ...payload }, ...current]);
+}
+
+// ---------------------------------------------------------------------------
+// Encomendas (Orders)
+// ---------------------------------------------------------------------------
+export function subscribeOrders(
+  currentUser: AppUser,
+  onChange: (orders: MarmitaOrder[]) => void
+): () => void {
+  const isManager = currentUser.role === 'super_admin' || currentUser.role === 'admin';
+
+  if (isFirebaseConfigured && db) {
+    const ordersCol = collection(db, 'orders');
+    const q = isManager
+      ? query(ordersCol, orderBy('createdAt', 'desc'))
+      : currentUser.role === 'controller'
+        ? query(
+            ordersCol,
+            where('controllerId', '==', currentUser.id),
+            orderBy('createdAt', 'desc')
+          )
+        : query(
+            ordersCol,
+            where('clientId', '==', currentUser.id),
+            orderBy('createdAt', 'desc')
+          );
+
+    return onSnapshot(q, (snap) => {
+      const list = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<MarmitaOrder, 'id'>),
+      }));
+      onChange(list);
+    });
+  }
+
+  ensureLocalSeeded();
+  const emit = () => {
+    const all = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    if (isManager) {
+      onChange(all);
+    } else if (currentUser.role === 'controller') {
+      onChange(all.filter((o) => o.controllerId === currentUser.id));
+    } else {
+      onChange(all.filter((o) => o.clientId === currentUser.id));
+    }
+  };
+  emit();
+  window.addEventListener(LOCAL_EVENT, emit);
+  return () => window.removeEventListener(LOCAL_EVENT, emit);
+}
+
+export async function createOrder(input: {
+  items: CartItem[];
+  currentUser: AppUser;
+  client?: AppUser | null;
+  notes?: string;
+  deliveryMode: DeliveryMode;
+  address?: string;
+  timeWindow?: string;
+  promoCode?: string;
+  paymentMethod: PaymentMethod;
+  nif?: string;
+  subtotalAmount: number;
+  discountAmount: number;
+  deliveryFee: number;
+  totalAmount: number;
+}): Promise<MarmitaOrder> {
+  const now = new Date().toISOString();
+  const orderItems = input.items
+    .filter((i) => i.quantity > 0)
+    .map((i) => ({
+      dishId: i.dishId,
+      name: i.name,
+      unitPrice: i.unitPrice,
+      quantity: i.quantity,
+      subtotal: Number((i.unitPrice * i.quantity).toFixed(2)),
+      iconUrl: i.iconUrl,
+      observations: i.observations,
+    }));
+
+  const isController = input.currentUser.role === 'controller';
+  const controllerId = isController ? input.currentUser.id : null;
+  const controllerName = isController ? input.currentUser.name : null;
+  const controllerCommissionRate = isController
+    ? Number(input.currentUser.commissionRate || 0)
+    : 0;
+  const commissionAmount = isController
+    ? Number(((input.subtotalAmount * controllerCommissionRate) / 100).toFixed(2))
+    : 0;
+
+  const targetClient = input.client || input.currentUser;
+  const orderCode = `MRM-${Math.floor(1000 + Math.random() * 9000)}`;
+
+  const payload: Omit<MarmitaOrder, 'id'> = {
+    orderCode,
+    clientId: targetClient.id,
+    clientName: targetClient.name,
+    controllerId,
+    controllerName,
+    controllerCommissionRate,
+    commissionAmount,
+    items: orderItems,
+    subtotalAmount: input.subtotalAmount,
+    discountAmount: input.discountAmount,
+    deliveryFee: input.deliveryFee,
+    totalAmount: input.totalAmount,
+    debtAmount: input.totalAmount,
+    paidAmount: 0,
+    status: 'recebido',
+    notes: input.notes?.trim() || '',
+    deliveryMode: input.deliveryMode,
+    address: input.address?.trim() || '',
+    timeWindow: input.timeWindow?.trim() || '',
+    promoCode: input.promoCode?.trim() || '',
+    paymentMethod: input.paymentMethod,
+    nif: input.nif?.trim() || '',
+    paymentConfirmed: false,
+    createdById: input.currentUser.id,
+    createdByRole: input.currentUser.role,
+    createdAt: now,
+    updatedAt: now,
+    paidAt: null,
+  };
+
+  if (isFirebaseConfigured && db) {
+    const docRef = await addDoc(collection(db, 'orders'), payload);
+    return { id: docRef.id, ...payload };
+  }
+
+  ensureLocalSeeded();
+  const id = `ord_${Date.now()}`;
+  const created: MarmitaOrder = { id, ...payload };
+  const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
+  writeJson(LS_KEYS.orders, [created, ...current]);
+  return created;
+}
+
+export async function updateOrderStatus(
+  order: MarmitaOrder,
+  nextStatus: OrderStatus,
+  paymentConfirmed?: boolean
+): Promise<void> {
+  const now = new Date().toISOString();
+  const isPaid = paymentConfirmed ?? (nextStatus === 'entregue' ? order.paymentConfirmed : order.paymentConfirmed);
+  
+  const patch: Partial<MarmitaOrder> = {
+    status: nextStatus,
+    paymentConfirmed: isPaid,
+    paidAmount: isPaid ? order.totalAmount : 0,
+    debtAmount: isPaid ? 0 : order.totalAmount,
+    paidAt: isPaid ? (order.paidAt || now) : null,
+    updatedAt: now,
+  };
+
+  if (isFirebaseConfigured && db) {
+    await updateDoc(doc(db, 'orders', order.id), patch);
+    return;
+  }
+
+  ensureLocalSeeded();
+  const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
+  const next = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
+  writeJson(LS_KEYS.orders, next);
+}

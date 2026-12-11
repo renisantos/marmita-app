@@ -1,0 +1,513 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ------------------------------------------------------------------------
+    // Helper Functions (Auth, Session & Common Validators)
+    // ------------------------------------------------------------------------
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function sessionExists() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/sessions/$(request.auth.uid));
+    }
+
+    function currentSession() {
+      return get(/databases/$(database)/documents/sessions/$(request.auth.uid)).data;
+    }
+
+    function isActiveMember() {
+      return sessionExists() && currentSession().isActive == true;
+    }
+
+    function hasRole(role) {
+      return isActiveMember() && currentSession().role == role;
+    }
+
+    function isAdminOrSuper() {
+      return isActiveMember() && (
+        currentSession().role == 'super_admin' ||
+        currentSession().role == 'admin'
+      );
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidRole(role) {
+      return role in ['super_admin', 'admin', 'controller', 'user'];
+    }
+
+    function isValidOrderStatus(status) {
+      return status in ['recebido', 'em_preparacao', 'pronto', 'entregue', 'cancelado'];
+    }
+
+    function isValidAccessKeyString(key) {
+      return isValidString(key, 3, 64) && !key.matches('.*[/].*');
+    }
+
+    function isValidAssetUrl(url) {
+      return isValidString(url, 1, 250000) && (
+        url.matches('^https://.*') ||
+        url.matches('^http://.*') ||
+        url.matches('^/[^/].*') ||
+        url.matches('^data:image/(png|jpeg|jpg|webp|gif);base64,.*')
+      );
+    }
+
+    // ------------------------------------------------------------------------
+    // Domain Validators
+    // ------------------------------------------------------------------------
+    function isValidSession(data) {
+      return hasOnlyAllowedFields(['userId', 'role', 'accessKey', 'isActive', 'updatedAt'])
+        && hasRequiredFields(['userId', 'role', 'accessKey', 'isActive', 'updatedAt'])
+        && isValidString(data.userId, 1, 128)
+        && isValidRole(data.role)
+        && isValidAccessKeyString(data.accessKey)
+        && data.isActive == true
+        && isValidString(data.updatedAt, 1, 64);
+    }
+
+    function isValidAccessKeyDoc(data) {
+      return hasOnlyAllowedFields(['userId', 'role', 'isActive', 'updatedAt'])
+        && hasRequiredFields(['userId', 'role', 'isActive', 'updatedAt'])
+        && isValidString(data.userId, 1, 128)
+        && isValidRole(data.role)
+        && data.isActive is bool
+        && isValidString(data.updatedAt, 1, 64);
+    }
+
+    function isValidUser(data, userId) {
+      return hasOnlyAllowedFields([
+          'id', 'name', 'phone', 'role', 'accessKey',
+          'commissionRate', 'isActive', 'authUid', 'createdAt', 'updatedAt'
+        ])
+        && hasRequiredFields([
+          'id', 'name', 'phone', 'role', 'accessKey',
+          'commissionRate', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.id, 1, 128)
+        && data.id == userId
+        && isValidString(data.name, 1, 120)
+        && isValidString(data.phone, 0, 40)
+        && isValidRole(data.role)
+        && isValidAccessKeyString(data.accessKey)
+        && data.commissionRate is number
+        && data.commissionRate >= 0
+        && data.commissionRate <= 100
+        && data.isActive is bool
+        && (!('authUid' in data) || data.authUid == null || isValidString(data.authUid, 1, 128))
+        && isValidString(data.createdAt, 1, 64)
+        && isValidString(data.updatedAt, 1, 64);
+    }
+
+    function isValidMenuDish(data, itemId) {
+      return hasOnlyAllowedFields([
+          'id', 'name', 'description', 'price', 'calories', 'allergens',
+          'proteinGrams', 'iconUrl', 'category', 'available', 'sortOrder'
+        ])
+        && hasRequiredFields([
+          'id', 'name', 'description', 'price', 'iconUrl', 'available', 'sortOrder'
+        ])
+        && isValidString(data.id, 1, 128)
+        && data.id == itemId
+        && isValidString(data.name, 1, 120)
+        && isValidString(data.description, 0, 600)
+        && data.price is number
+        && data.price > 0
+        && data.price <= 10000
+        && (!('calories' in data) || data.calories == null || (data.calories is number && data.calories >= 0 && data.calories <= 10000))
+        && (!('proteinGrams' in data) || data.proteinGrams == null || (data.proteinGrams is number && data.proteinGrams >= 0 && data.proteinGrams <= 1000))
+        && (!('allergens' in data) || isValidString(data.allergens, 0, 200))
+        && isValidAssetUrl(data.iconUrl)
+        && (!('category' in data) || isValidString(data.category, 0, 60))
+        && data.available is bool
+        && data.sortOrder is number
+        && data.sortOrder >= 0
+        && data.sortOrder <= 10000;
+    }
+
+    function isValidDishIcon(data) {
+      return hasOnlyAllowedFields(['label', 'url', 'isDefault', 'createdAt'])
+        && hasRequiredFields(['label', 'url', 'createdAt'])
+        && isValidString(data.label, 1, 80)
+        && isValidAssetUrl(data.url)
+        && (!('isDefault' in data) || data.isDefault is bool)
+        && isValidString(data.createdAt, 1, 64);
+    }
+
+    function isValidDraft(data, userId) {
+      return hasOnlyAllowedFields([
+          'userId', 'items', 'menuItems', 'selectedClientId', 'notes', 'updatedAt'
+        ])
+        && hasRequiredFields(['userId', 'items', 'updatedAt'])
+        && isValidString(data.userId, 1, 128)
+        && data.userId == userId
+        && data.items is list
+        && data.items.size() <= 100
+        && (!('menuItems' in data) || (data.menuItems is list && data.menuItems.size() <= 100))
+        && (!('selectedClientId' in data) || isValidString(data.selectedClientId, 0, 128))
+        && (!('notes' in data) || isValidString(data.notes, 0, 500))
+        && isValidString(data.updatedAt, 1, 64);
+    }
+
+    function isValidOrder(data) {
+      return hasOnlyAllowedFields([
+          'orderCode', 'clientId', 'clientName', 'controllerId', 'controllerName',
+          'controllerCommissionRate', 'commissionAmount', 'items',
+          'subtotalAmount', 'discountAmount', 'deliveryFee',
+          'totalAmount', 'debtAmount', 'paidAmount', 'status', 'notes',
+          'deliveryMode', 'address', 'timeWindow', 'promoCode', 'paymentMethod',
+          'nif', 'paymentConfirmed',
+          'createdById', 'createdByRole', 'createdAt', 'updatedAt', 'paidAt'
+        ])
+        && hasRequiredFields([
+          'orderCode', 'clientId', 'clientName', 'items',
+          'subtotalAmount', 'discountAmount', 'deliveryFee',
+          'totalAmount', 'debtAmount', 'paidAmount', 'status',
+          'deliveryMode', 'paymentMethod', 'paymentConfirmed',
+          'createdById', 'createdByRole', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.orderCode, 1, 32)
+        && isValidString(data.clientId, 1, 128)
+        && isValidString(data.clientName, 1, 120)
+        && (data.controllerId == null || isValidString(data.controllerId, 1, 128))
+        && (data.controllerName == null || isValidString(data.controllerName, 1, 120))
+        && (!('controllerCommissionRate' in data) || data.controllerCommissionRate is number)
+        && (!('commissionAmount' in data) || data.commissionAmount is number)
+        && data.items is list
+        && data.items.size() >= 1
+        && data.items.size() <= 100
+        && data.subtotalAmount is number
+        && data.discountAmount is number
+        && data.deliveryFee is number
+        && data.totalAmount is number
+        && data.debtAmount is number
+        && data.paidAmount is number
+        && data.paymentConfirmed is bool
+        && isValidOrderStatus(data.status)
+        && (!('notes' in data) || isValidString(data.notes, 0, 500))
+        && isValidString(data.createdById, 1, 128)
+        && isValidRole(data.createdByRole)
+        && isValidString(data.createdAt, 1, 64)
+        && isValidString(data.updatedAt, 1, 64)
+        && (!('paidAt' in data) || data.paidAt == null || isValidString(data.paidAt, 1, 64));
+    }
+
+    function isValidOrderPaymentSync(newData, oldData) {
+      return (
+        (newData.paymentConfirmed == true
+          && newData.paidAmount == oldData.totalAmount
+          && newData.debtAmount == 0
+          && newData.paidAt is string
+          && newData.paidAt.size() >= 1
+          && newData.paidAt.size() <= 64)
+        ||
+        (newData.paymentConfirmed == false
+          && newData.paidAmount == 0
+          && newData.debtAmount == oldData.totalAmount
+          && newData.paidAt == null)
+        ||
+        // Se só mudou o estado, mas paymentConfirmed continua igual
+        (newData.paymentConfirmed == oldData.paymentConfirmed)
+      );
+    }
+
+    // ------------------------------------------------------------------------
+    // Sessão vinculada ao UID anónimo autenticado
+    // ------------------------------------------------------------------------
+    match /sessions/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+
+      allow create, update: if isOwner(uid)
+        && isValidSession(request.resource.data)
+        && request.resource.data.isActive == true
+        && (
+          // Bootstrap ou login Super Admin com chave fixa
+          (
+            request.resource.data.accessKey == 'Admin781182'
+            && request.resource.data.role == 'super_admin'
+            && request.resource.data.userId == 'super_admin_root'
+          )
+          ||
+          // Login válido com chave existente e ativa
+          (
+            exists(/databases/$(database)/documents/access_keys/$(request.resource.data.accessKey))
+            && get(/databases/$(database)/documents/access_keys/$(request.resource.data.accessKey)).data.isActive == true
+            && get(/databases/$(database)/documents/access_keys/$(request.resource.data.accessKey)).data.userId == request.resource.data.userId
+            && get(/databases/$(database)/documents/access_keys/$(request.resource.data.accessKey)).data.role == request.resource.data.role
+          )
+        );
+
+      allow delete: if isOwner(uid);
+    }
+
+    // ------------------------------------------------------------------------
+    // Índice de chaves de acesso (permite apenas lookup direto via get)
+    // ------------------------------------------------------------------------
+    match /access_keys/{accessKey} {
+      allow get: if isAuthenticated();
+      allow list: if false;
+
+      allow create: if isValidAccessKeyDoc(request.resource.data) && (
+        hasRole('super_admin')
+        || (
+          hasRole('admin')
+          && accessKey != 'Admin781182'
+          && request.resource.data.role != 'super_admin'
+          && request.resource.data.userId != 'super_admin_root'
+        )
+        || (
+          isAuthenticated()
+          && accessKey == 'Admin781182'
+          && request.resource.data.role == 'super_admin'
+          && request.resource.data.userId == 'super_admin_root'
+        )
+      );
+
+      allow update: if isValidAccessKeyDoc(request.resource.data)
+        && areImmutableFieldsUnchanged(['userId'])
+        && (
+          hasRole('super_admin')
+          || (
+            hasRole('admin')
+            && accessKey != 'Admin781182'
+            && resource.data.role != 'super_admin'
+            && resource.data.userId != 'super_admin_root'
+            && request.resource.data.role != 'super_admin'
+            && request.resource.data.userId != 'super_admin_root'
+          )
+        );
+
+      allow delete: if hasRole('super_admin') && accessKey != 'Admin781182';
+    }
+
+    // ------------------------------------------------------------------------
+    // Coleção de utilizadores
+    // ------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isAdminOrSuper()
+        || (isActiveMember() && currentSession().userId == userId)
+        || (hasRole('controller') && resource.data.role == 'user' && resource.data.isActive == true)
+        || (isAuthenticated() && userId == 'super_admin_root');
+
+      allow list: if isAdminOrSuper()
+        || (hasRole('controller') && resource.data.role == 'user' && resource.data.isActive == true);
+
+      allow create: if isValidUser(request.resource.data, userId) && (
+        hasRole('super_admin')
+        || (
+          hasRole('admin')
+          && userId != 'super_admin_root'
+          && request.resource.data.role != 'super_admin'
+        )
+        || (
+          isAuthenticated()
+          && userId == 'super_admin_root'
+          && request.resource.data.role == 'super_admin'
+          && request.resource.data.accessKey == 'Admin781182'
+          && request.resource.data.isActive == true
+          && request.resource.data.authUid == request.auth.uid
+        )
+      );
+
+      allow update: if isValidUser(request.resource.data, userId)
+        && areImmutableFieldsUnchanged(['id', 'accessKey', 'createdAt'])
+        && (
+          hasRole('super_admin')
+          || (
+            hasRole('admin')
+            && userId != 'super_admin_root'
+            && resource.data.role != 'super_admin'
+            && request.resource.data.role != 'super_admin'
+          )
+          || (
+            isActiveMember()
+            && currentSession().userId == userId
+            && areImmutableFieldsUnchanged(['role', 'commissionRate', 'isActive'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'name', 'phone', 'authUid', 'updatedAt'
+            ])
+            && (
+              !request.resource.data.diff(resource.data).affectedKeys().hasAny(['authUid'])
+              || request.resource.data.authUid == request.auth.uid
+            )
+          )
+          || (
+            isAuthenticated()
+            && userId == 'super_admin_root'
+            && request.resource.data.authUid == request.auth.uid
+            && areImmutableFieldsUnchanged(['role', 'commissionRate', 'isActive'])
+          )
+        );
+
+      allow delete: if hasRole('super_admin') && userId != 'super_admin_root';
+    }
+
+    // ------------------------------------------------------------------------
+    // Ementa de marmitas
+    // ------------------------------------------------------------------------
+    match /menu/{itemId} {
+      allow read: if isActiveMember();
+      allow create: if isAdminOrSuper() && isValidMenuDish(request.resource.data, itemId);
+      allow update: if isAdminOrSuper()
+        && isValidMenuDish(request.resource.data, itemId)
+        && areImmutableFieldsUnchanged(['id']);
+      allow delete: if isAdminOrSuper();
+    }
+
+    // ------------------------------------------------------------------------
+    // Biblioteca de ícones personalizados (gerida pelo Super Admin)
+    // ------------------------------------------------------------------------
+    match /dish_icons/{iconId} {
+      allow read: if isActiveMember();
+      allow create: if hasRole('super_admin') && isValidDishIcon(request.resource.data);
+      allow update: if hasRole('super_admin')
+        && isValidDishIcon(request.resource.data)
+        && areImmutableFieldsUnchanged(['createdAt']);
+      allow delete: if hasRole('super_admin');
+    }
+
+    // ------------------------------------------------------------------------
+    // Rascunhos (Ementa / Carrinho) por utilizador
+    // ------------------------------------------------------------------------
+    match /drafts/{userId} {
+      allow read: if isActiveMember() && currentSession().userId == userId;
+      allow create: if isActiveMember()
+        && currentSession().userId == userId
+        && isValidDraft(request.resource.data, userId);
+      allow update: if isActiveMember()
+        && currentSession().userId == userId
+        && isValidDraft(request.resource.data, userId)
+        && areImmutableFieldsUnchanged(['userId']);
+      allow delete: if isActiveMember() && currentSession().userId == userId;
+    }
+
+    // ------------------------------------------------------------------------
+    // Encomendas
+    // ------------------------------------------------------------------------
+    match /orders/{orderId} {
+      allow read: if isAdminOrSuper()
+        || (hasRole('controller') && resource.data.controllerId == currentSession().userId)
+        || (hasRole('user') && resource.data.clientId == currentSession().userId);
+
+      allow create: if isActiveMember() && isValidOrder(request.resource.data) && (
+        isAdminOrSuper()
+        || (
+          hasRole('controller')
+          && request.resource.data.controllerId == currentSession().userId
+          && request.resource.data.createdById == currentSession().userId
+          && request.resource.data.createdByRole == 'controller'
+          && request.resource.data.status == 'recebido'
+          && request.resource.data.paidAmount == 0
+          && request.resource.data.debtAmount == request.resource.data.totalAmount
+          && (!('paidAt' in request.resource.data) || request.resource.data.paidAt == null)
+          && (
+            !exists(/databases/$(database)/documents/users/$(currentSession().userId))
+            || request.resource.data.controllerCommissionRate == get(/databases/$(database)/documents/users/$(currentSession().userId)).data.commissionRate
+          )
+        )
+        || (
+          hasRole('user')
+          && request.resource.data.clientId == currentSession().userId
+          && request.resource.data.controllerId == null
+          && request.resource.data.controllerName == null
+          && (!('controllerCommissionRate' in request.resource.data) || request.resource.data.controllerCommissionRate == 0)
+          && (!('commissionAmount' in request.resource.data) || request.resource.data.commissionAmount == 0)
+          && request.resource.data.createdById == currentSession().userId
+          && request.resource.data.createdByRole == 'user'
+          && request.resource.data.status == 'recebido'
+          && request.resource.data.paidAmount == 0
+          && request.resource.data.debtAmount == request.resource.data.totalAmount
+          && (!('paidAt' in request.resource.data) || request.resource.data.paidAt == null)
+        )
+      );
+
+      allow update: if isValidOrder(request.resource.data)
+        && areImmutableFieldsUnchanged([
+          'orderCode', 'clientId', 'controllerId', 'createdById', 'createdByRole', 'createdAt'
+        ])
+        && (
+          isAdminOrSuper()
+          || (
+            hasRole('controller')
+            && resource.data.controllerId == currentSession().userId
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'paymentConfirmed', 'paidAmount', 'debtAmount', 'paidAt', 'updatedAt'
+            ])
+            && areImmutableFieldsUnchanged([
+              'orderCode', 'clientId', 'clientName', 'controllerId', 'controllerName',
+              'controllerCommissionRate', 'commissionAmount', 'items', 'totalAmount',
+              'subtotalAmount', 'discountAmount', 'deliveryFee',
+              'notes', 'createdById', 'createdByRole', 'createdAt'
+            ])
+            && isValidOrderPaymentSync(request.resource.data, resource.data)
+          )
+        );
+
+      allow delete: if hasRole('super_admin');
+    }
+
+    // ------------------------------------------------------------------------
+    // Guardados para mais tarde
+    // ------------------------------------------------------------------------
+    match /saved_for_later/{id} {
+      allow read: if isActiveMember() && resource.data.userId == currentSession().userId;
+      allow create: if isActiveMember() && request.resource.data.userId == currentSession().userId;
+      allow delete: if isActiveMember() && resource.data.userId == currentSession().userId;
+    }
+
+    // ------------------------------------------------------------------------
+    // Códigos Promocionais
+    // ------------------------------------------------------------------------
+    match /promo_codes/{id} {
+      allow read: if isActiveMember();
+      allow write: if isAdminOrSuper();
+    }
+
+    // ------------------------------------------------------------------------
+    // Avaliações (Reviews)
+    // ------------------------------------------------------------------------
+    match /reviews/{id} {
+      allow read: if isAdminOrSuper();
+      allow create: if isActiveMember() && request.resource.data.userId == currentSession().userId;
+      allow delete: if isAdminOrSuper();
+    }
+
+    // ------------------------------------------------------------------------
+    // Configurações Globais
+    // ------------------------------------------------------------------------
+    match /settings/{docId} {
+      allow read: if isActiveMember();
+      allow write: if isAdminOrSuper();
+    }
+
+    // ------------------------------------------------------------------------
+    // Default Deny
+    // ------------------------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

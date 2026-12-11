@@ -1,0 +1,142 @@
+export type UserRole = 'super_admin' | 'admin' | 'controller' | 'user';
+
+export type OrderStatus = 'recebido' | 'em_preparacao' | 'pronto' | 'entregue' | 'cancelado';
+export type DeliveryMode = 'delivery' | 'takeaway';
+export type PaymentMethod = 'mbway' | 'multibanco' | 'cartao' | 'numerario';
+
+export interface AppUser {
+  id: string;
+  name: string;
+  phone: string;
+  role: UserRole;
+  accessKey: string;
+  commissionRate: number;
+  isActive: boolean;
+  authUid?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MarmitaDish {
+  id: string;
+  name: string;
+  description: string;
+  price: number;
+  calories?: number | null;
+  proteinGrams?: number | null;
+  allergens?: string;
+  iconUrl: string;
+  category?: string;
+  available: boolean;
+  sortOrder: number;
+}
+
+export interface CartItem {
+  dishId: string;
+  name: string;
+  unitPrice: number;
+  quantity: number;
+  iconUrl: string;
+  observations?: string;
+}
+
+export interface DraftState {
+  userId: string;
+  items: CartItem[];
+  menuItems?: CartItem[];
+  selectedClientId?: string;
+  notes?: string;
+  updatedAt: string;
+}
+
+export interface OrderItem {
+  dishId: string;
+  name: string;
+  unitPrice: number;
+  quantity: number;
+  subtotal: number;
+  iconUrl?: string;
+  observations?: string;
+}
+
+export interface MarmitaOrder {
+  id: string;
+  orderCode: string;
+  clientId: string;
+  clientName: string;
+  controllerId: string | null;
+  controllerName: string | null;
+  controllerCommissionRate: number;
+  commissionAmount: number;
+  items: OrderItem[];
+  subtotalAmount: number;
+  discountAmount: number;
+  deliveryFee: number;
+  totalAmount: number;
+  debtAmount: number;
+  paidAmount: number;
+  status: OrderStatus;
+  notes?: string;
+  
+  deliveryMode: DeliveryMode;
+  address?: string;
+  timeWindow?: string;
+  promoCode?: string;
+  paymentMethod: PaymentMethod;
+  nif?: string;
+  paymentConfirmed: boolean;
+
+  createdById: string;
+  createdByRole: UserRole;
+  createdAt: string;
+  updatedAt: string;
+  paidAt?: string | null;
+}
+
+export interface DishIconItem {
+  id: string;
+  label: string;
+  url: string;
+  isDefault?: boolean;
+  createdAt?: string;
+}
+
+export interface EcommerceSettings {
+  deliveryFee: number;
+  minOrderValue: number;
+  freeDeliveryThreshold: number;
+  activeTimeWindows: string[];
+}
+
+export type PromoCodeType = 'percentage' | 'fixed' | 'free_delivery';
+
+export interface PromoCode {
+  id: string;
+  code: string;
+  type: PromoCodeType;
+  value: number; // e.g. 10 for 10% or 10€
+  isActive: boolean;
+  validUntil?: string | null;
+  createdAt: string;
+}
+
+export interface Review {
+  id: string;
+  orderId: string;
+  userId: string;
+  userName: string;
+  rating: number; // 1-5
+  comment: string;
+  createdAt: string;
+}
+
+export interface SavedForLaterItem {
+  id: string;
+  userId: string;
+  dishId: string;
+  name: string;
+  price: number;
+  iconUrl: string;
+  createdAt: string;
+}
+
