@@ -78,7 +78,7 @@ interface CartContextValue {
   moveToCart: (item: SavedForLaterItem) => Promise<void>;
   deleteSavedItem: (id: string) => Promise<void>;
   
-  submitOrder: (clients: AppUser[], posData?: { clientName?: string; clientPhone?: string; sellerName?: string; paymentConfirmed?: boolean }) => Promise<MarmitaOrder>;
+  submitOrder: (clients: AppUser[], posData?: { clientName?: string; clientPhone?: string; sellerId?: string; sellerName?: string; paymentConfirmed?: boolean }) => Promise<MarmitaOrder>;
 }
 
 const CartContext = createContext<CartContextValue | null>(null);
@@ -314,7 +314,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [subtotalAmount, discountAmount, deliveryFee]);
 
   const submitOrder = useCallback(
-    async (clients: AppUser[], posData?: { clientName?: string; clientPhone?: string; sellerName?: string; paymentConfirmed?: boolean }): Promise<MarmitaOrder> => {
+    async (clients: AppUser[], posData?: { clientName?: string; clientPhone?: string; sellerId?: string; sellerName?: string; paymentConfirmed?: boolean }): Promise<MarmitaOrder> => {
       if (!user) throw new Error('Utilizador não autenticado.');
       if (items.length === 0) throw new Error('O carrinho está vazio.');
 
@@ -368,10 +368,12 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         client = clients.find((c) => c.id === selectedClientId) || null;
       }
 
+      const isOperatorCheckout = user.role === 'controller' || user.role === 'admin' || user.role === 'super_admin';
       const order = await createOrder({
         items,
         currentUser: user,
         client,
+        clientPhone: posData?.clientPhone?.trim() || client?.phone || user.phone || '',
         notes,
         deliveryMode,
         address,
@@ -379,7 +381,10 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         promoCode: appliedPromo?.code,
         paymentMethod,
         creditDueDate: paymentMethod === 'fiado' ? creditDueDate : null,
+        creditStatus: paymentMethod === 'fiado' ? (isOperatorCheckout ? 'approved' : 'pending_approval') : 'none',
         nif,
+        assignedControllerId: posData?.sellerId || (user.role === 'controller' ? user.id : null),
+        assignedControllerName: posData?.sellerName || (user.role === 'controller' ? user.name : null),
         controllerName: posData?.sellerName || undefined,
         subtotalAmount,
         discountAmount,

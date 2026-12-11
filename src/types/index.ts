@@ -4,7 +4,8 @@ export type OrderStatus = 'recebido' | 'em_preparacao' | 'pronto' | 'entregue' |
 export type DeliveryMode = 'delivery' | 'takeaway';
 export type PaymentMethod = 'mbway' | 'multibanco' | 'cartao' | 'numerario' | 'fiado';
 
-export type CreditStatus = 'none' | 'pending_approval' | 'approved' | 'rejected';
+export type CreditStatus = 'none' | 'pending_approval' | 'approved' | 'rejected' | 'settled';
+export type PaymentStatus = 'pending' | 'paid';
 
 export interface AppUser {
   id: string;
@@ -95,6 +96,10 @@ export interface MarmitaOrder {
   paymentMethod: PaymentMethod;
   nif?: string;
   paymentConfirmed: boolean;
+  paymentStatus?: PaymentStatus;
+  isPaid?: boolean;
+  settledAt?: string | null;
+  settledBy?: string | null;
 
   // Campos de Entrega Dinâmica por Zona (Partida: Santo Amaro, Oeiras)
   deliveryZone?: string;
@@ -115,6 +120,7 @@ export interface MarmitaOrder {
   creditApprovedBy?: string | null;
   creditApprovedAt?: string | null;
   creditSettledAt?: string | null;
+  creditSettledBy?: string | null;
 
 }
 

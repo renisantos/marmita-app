@@ -1,17 +1,33 @@
-import React, { useState, useEffect } from 'react';
-import { collection, getDocs, updateDoc, doc, setDoc, Timestamp } from 'firebase/firestore';
+import React, { useState, useEffect, useMemo } from 'react';
+import { doc, setDoc, Timestamp } from 'firebase/firestore';
 import { db } from '../services/firebase';
-import { FrequentCustomer } from '../utils/frequentCustomers';
-import { Search, Phone, MapPin, Edit2, ShoppingBag, X, UserPlus } from 'lucide-react';
+import {
+  buildAggregatedFrequentCustomers,
+  buildCustomerDocId,
+  subscribeFrequentCustomersDocs,
+  type FrequentCustomer,
+} from '../utils/frequentCustomers';
+import { sanitizeFirestoreData } from '../utils/firestoreSanitize';
+import { Search, Phone, MapPin, Edit2, ShoppingBag, X, UserPlus, HandCoins, AlertTriangle } from 'lucide-react';
 import { formatEur } from '../utils/format';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import { subscribeOrders } from '../services/dataService';
+import type { MarmitaOrder } from '../types';
 
 interface Props {
+  orders?: MarmitaOrder[];
   onSelectCustomerForOrder: (c: FrequentCustomer) => void;
 }
 
-export const FrequentCustomersView: React.FC<Props> = ({ onSelectCustomerForOrder }) => {
-  const [customers, setCustomers] = useState<FrequentCustomer[]>([]);
+export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onSelectCustomerForOrder }) => {
+  const { user } = useAuth();
+  const { showToast } = useToast();
+
+  const [customerDocs, setCustomerDocs] = useState<FrequentCustomer[]>([]);
+  const [selfOrders, setSelfOrders] = useState<MarmitaOrder[]>([]);
   const [search, setSearch] = useState('');
+  const [creditFilter, setCreditFilter] = useState<'all' | 'with_credit'>('all');
   const [editingCustomer, setEditingCustomer] = useState<FrequentCustomer | null>(null);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
 
@@ -24,38 +40,59 @@ export const FrequentCustomersView: React.FC<Props> = ({ onSelectCustomerForOrde
   const [newNotes, setNewNotes] = useState('');
 
   useEffect(() => {
-    loadCustomers();
+    const unsubCustomers = subscribeFrequentCustomersDocs(setCustomerDocs);
+    return () => unsubCustomers();
   }, []);
 
-  const loadCustomers = async () => {
-    if (!db) return;
-    try {
-      const snap = await getDocs(collection(db, 'customers'));
-      const list: FrequentCustomer[] = [];
-      snap.forEach((d) => list.push({ id: d.id, ...d.data() } as FrequentCustomer));
-      list.sort((a, b) => (b.ordersCount || 0) - (a.ordersCount || 0));
-      setCustomers(list);
-    } catch {
-      // fallback
-    }
-  };
+  useEffect(() => {
+    if (ordersProp || !user) return;
+    const unsubOrders = subscribeOrders(user, setSelfOrders);
+    return () => unsubOrders();
+  }, [ordersProp, user]);
+
+  const effectiveOrders = ordersProp ?? selfOrders;
+
+  const customers = useMemo(() => {
+    return buildAggregatedFrequentCustomers(customerDocs, effectiveOrders);
+  }, [customerDocs, effectiveOrders]);
+
+  const customersWithOpenCreditCount = useMemo(() => {
+    return customers.filter((c) => (c.openCreditAmount || 0) > 0).length;
+  }, [customers]);
+
+  const totalOpenCreditAcrossCustomers = useMemo(() => {
+    return customers.reduce((sum, c) => sum + Number(c.openCreditAmount || 0), 0);
+  }, [customers]);
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingCustomer || !editingCustomer.id) return;
-    if (!db) return;
-    try {
-      await updateDoc(doc(db, 'customers', editingCustomer.id), {
+    if (!editingCustomer) return;
+    const docId =
+      editingCustomer.id ||
+      buildCustomerDocId({
+        phone: editingCustomer.phone,
+        clientId: editingCustomer.clientId,
         name: editingCustomer.name,
-        lastAddress: editingCustomer.lastAddress || '',
-        lastPostalCode: editingCustomer.lastPostalCode || '',
-        lastCity: editingCustomer.lastCity || '',
-        notes: editingCustomer.notes || '',
       });
+    if (!docId || !db) return;
+
+    try {
+      const payload = sanitizeFirestoreData({
+        name: editingCustomer.name.trim(),
+        phone: editingCustomer.phone || '',
+        lastAddress: (editingCustomer.lastAddress || '').trim(),
+        lastPostalCode: (editingCustomer.lastPostalCode || '').trim(),
+        lastCity: (editingCustomer.lastCity || '').trim(),
+        notes: (editingCustomer.notes || '').trim(),
+        updatedAt: new Date().toISOString(),
+      });
+      await setDoc(doc(db, 'customers', docId), payload, { merge: true });
+      showToast('Dados do cliente atualizados!', 'success');
       setEditingCustomer(null);
-      void loadCustomers();
-    } catch {
-      // error handling
+    } catch (err) {
+      console.error('[FrequentCustomersView] Erro ao editar cliente:', err);
+      const msg = err instanceof Error ? err.message : 'Erro ao atualizar dados do cliente.';
+      showToast(msg, 'error');
     }
   };
 
@@ -66,7 +103,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ onSelectCustomerForOrde
     if (!db) return;
 
     try {
-      const customerDoc: FrequentCustomer = {
+      const customerDoc = sanitizeFirestoreData({
         name: newName.trim(),
         phone: cleanPhone,
         ordersCount: 0,
@@ -76,8 +113,10 @@ export const FrequentCustomersView: React.FC<Props> = ({ onSelectCustomerForOrde
         lastPostalCode: newPostalCode.trim(),
         lastCity: newCity.trim(),
         notes: newNotes.trim(),
-      };
+        updatedAt: new Date().toISOString(),
+      });
       await setDoc(doc(db, 'customers', cleanPhone), customerDoc, { merge: true });
+      showToast('Cliente registado com sucesso!', 'success');
       setIsCreatingNew(false);
       setNewName('');
       setNewPhone('');
@@ -85,28 +124,37 @@ export const FrequentCustomersView: React.FC<Props> = ({ onSelectCustomerForOrde
       setNewPostalCode('');
       setNewCity('');
       setNewNotes('');
-      void loadCustomers();
-    } catch {
-      // error handling
+    } catch (err) {
+      console.error('[FrequentCustomersView] Erro ao criar cliente:', err);
+      const msg = err instanceof Error ? err.message : 'Erro ao registar cliente.';
+      showToast(msg, 'error');
     }
   };
 
-  const filtered = customers.filter(
-    (c) =>
-      c.name.toLowerCase().includes(search.toLowerCase()) ||
-      c.phone.includes(search) ||
-      (c.lastAddress || '').toLowerCase().includes(search.toLowerCase())
-  );
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return customers.filter((c) => {
+      if (creditFilter === 'with_credit' && (c.openCreditAmount || 0) <= 0) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        (c.phone || '').includes(q) ||
+        (c.lastAddress || '').toLowerCase().includes(q)
+      );
+    });
+  }, [customers, creditFilter, search]);
 
   return (
-    <div className="space-y-4 not-italic">
+    <div className="space-y-4 not-italic tabular-nums">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div>
           <h2 className="text-base font-extrabold text-slate-900 dark:text-white uppercase tracking-tight">
             Clientes Frequentes ({customers.length})
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Base de dados consolidada com preferências, moradas e histórico
+            Base de dados consolidada com preferências, saldo a crédito ("fiado") e histórico
           </p>
         </div>
 
@@ -132,66 +180,153 @@ export const FrequentCustomersView: React.FC<Props> = ({ onSelectCustomerForOrde
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-        {filtered.map((c) => (
-          <div
-            key={c.phone || c.id}
-            className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-col justify-between space-y-3"
+      {/* Resumo & Filtro Rápido de Clientes com Fiado em Aberto */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCreditFilter('all')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer tabular-nums ${
+              creditFilter === 'all'
+                ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-2xs'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+            }`}
           >
-            <div className="space-y-2">
-              <div className="flex justify-between items-start gap-2">
-                <span className="font-extrabold text-sm text-slate-900 dark:text-white truncate">
-                  {c.name}
-                </span>
-                <span className="text-[10px] bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded-full font-bold shrink-0">
-                  {c.ordersCount} pedidos
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 font-mono">
-                <Phone size={12} className="text-slate-400" />
-                <span>{c.phone || '—'}</span>
-              </div>
-              {c.lastAddress && (
-                <div className="flex items-start gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                  <MapPin size={12} className="shrink-0 mt-0.5 text-slate-400" />
-                  <span className="line-clamp-2">
-                    {c.lastAddress}
-                    {c.lastPostalCode ? `, ${c.lastPostalCode}` : ''}
-                    {c.lastCity ? ` ${c.lastCity}` : ''}
-                  </span>
-                </div>
-              )}
-              {c.notes && (
-                <div className="text-[11px] bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 p-2 rounded-xl border border-amber-200/60 dark:border-amber-800/40">
-                  {c.notes}
-                </div>
-              )}
-              {c.totalSpent > 0 && (
-                <div className="text-[11px] text-slate-500">
-                  Total Gasto: <strong className="tabular-nums text-emerald-600 dark:text-emerald-400">{formatEur(c.totalSpent)}</strong>
-                </div>
-              )}
-            </div>
+            Todos ({customers.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setCreditFilter('with_credit')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer tabular-nums ${
+              creditFilter === 'with_credit'
+                ? 'bg-amber-600 text-white shadow-2xs'
+                : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60'
+            }`}
+          >
+            <HandCoins size={13} />
+            <span>Com Fiado em Aberto ({customersWithOpenCreditCount})</span>
+          </button>
+        </div>
 
-            <div className="flex gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setEditingCustomer(c)}
-                className="flex-1 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1 transition-colors cursor-pointer"
-              >
-                <Edit2 size={12} /> Editar
-              </button>
-              <button
-                type="button"
-                onClick={() => onSelectCustomerForOrder(c)}
-                className="flex-1 py-1.5 text-xs font-extrabold text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl flex items-center justify-center gap-1 shadow-xs transition-colors cursor-pointer"
-              >
-                <ShoppingBag size={12} /> + Pedido
-              </button>
-            </div>
-          </div>
-        ))}
+        <div className="text-xs font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+          Saldo Total em Aberto ("Fiado"):{' '}
+          <strong className={totalOpenCreditAcrossCustomers > 0 ? 'text-amber-600 dark:text-amber-400 font-black' : 'text-emerald-600 dark:text-emerald-400 font-black'}>
+            {formatEur(totalOpenCreditAcrossCustomers)}
+          </strong>
+        </div>
       </div>
+
+      {filtered.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/50 p-8 text-center text-xs font-medium text-slate-500">
+          Nenhum cliente encontrado para este filtro.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {filtered.map((c) => {
+            const openCredit = Number(c.openCreditAmount || 0);
+            const openCreditCount = Number(c.openCreditOrdersCount || 0);
+            const overdueCredit = Number(c.overdueCreditAmount || 0);
+
+            return (
+              <div
+                key={c.id || c.phone || c.name}
+                className={`bg-white dark:bg-slate-900 p-4 rounded-2xl border shadow-2xs flex flex-col justify-between space-y-3 ${
+                  overdueCredit > 0
+                    ? 'border-rose-300 dark:border-rose-800'
+                    : openCredit > 0
+                      ? 'border-amber-300 dark:border-amber-800/80'
+                      : 'border-slate-200 dark:border-slate-800'
+                }`}
+              >
+                <div className="space-y-2">
+                  <div className="flex justify-between items-start gap-2">
+                    <span className="font-extrabold text-sm text-slate-900 dark:text-white truncate">
+                      {c.name}
+                    </span>
+                    <span className="text-[10px] bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded-full font-bold shrink-0 tabular-nums">
+                      {c.ordersCount} {c.ordersCount === 1 ? 'pedido' : 'pedidos'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums">
+                    <Phone size={12} className="text-slate-400" />
+                    <span>{c.phone || '—'}</span>
+                  </div>
+                  {c.lastAddress && (
+                    <div className="flex items-start gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                      <MapPin size={12} className="shrink-0 mt-0.5 text-slate-400" />
+                      <span className="line-clamp-2">
+                        {c.lastAddress}
+                        {c.lastPostalCode ? `, ${c.lastPostalCode}` : ''}
+                        {c.lastCity ? ` ${c.lastCity}` : ''}
+                      </span>
+                    </div>
+                  )}
+                  {c.notes && (
+                    <div className="text-[11px] bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 p-2 rounded-xl border border-amber-200/60 dark:border-amber-800/40">
+                      {c.notes}
+                    </div>
+                  )}
+
+                  {/* Histórico Financeiro: Total Gasto & Saldo em Aberto ("Fiado") */}
+                  <div className="pt-1 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>Total Gasto:</span>
+                      <strong className="tabular-nums text-emerald-600 dark:text-emerald-400">
+                        {formatEur(c.totalSpent || 0)}
+                      </strong>
+                    </div>
+
+                    {openCredit > 0 ? (
+                      <div
+                        className={`flex items-center justify-between rounded-xl px-2.5 py-1.5 border text-[11px] ${
+                          overdueCredit > 0
+                            ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-200'
+                            : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-200'
+                        }`}
+                      >
+                        <span className="font-bold flex items-center gap-1">
+                          {overdueCredit > 0 ? <AlertTriangle size={12} /> : <HandCoins size={12} />}
+                          <span>
+                            Em Aberto ("Fiado")
+                            {openCreditCount > 0 ? ` • ${openCreditCount}` : ''}
+                          </span>
+                        </span>
+                        <strong className="font-black tabular-nums">
+                          {formatEur(openCredit)}
+                        </strong>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500">
+                        <span>Em Aberto ("Fiado"):</span>
+                        <strong className="tabular-nums font-bold text-slate-500 dark:text-slate-400">
+                          {formatEur(0)}
+                        </strong>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setEditingCustomer(c)}
+                    className="flex-1 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <Edit2 size={12} /> Editar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectCustomerForOrder(c)}
+                    className="flex-1 py-1.5 text-xs font-extrabold text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl flex items-center justify-center gap-1 shadow-xs transition-colors cursor-pointer"
+                  >
+                    <ShoppingBag size={12} /> + Pedido
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Modal de Criação de Novo Cliente */}
       {isCreatingNew && (
@@ -199,7 +334,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ onSelectCustomerForOrde
           <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-3xl max-w-sm w-full p-5 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800">
             <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-2">
               <h3 className="font-extrabold text-sm uppercase">Criar Novo Cliente</h3>
-              <button onClick={() => setIsCreatingNew(false)}><X size={16} /></button>
+              <button type="button" onClick={() => setIsCreatingNew(false)}><X size={16} /></button>
             </div>
             <form onSubmit={handleCreateNewCustomer} className="space-y-3 text-xs">
               <div>
@@ -221,7 +356,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ onSelectCustomerForOrde
                   placeholder="ex: 912345678"
                   value={newPhone}
                   onChange={(e) => setNewPhone(e.target.value)}
-                  className="w-full p-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 font-mono"
+                  className="w-full p-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
                 />
               </div>
               <div>
@@ -242,7 +377,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ onSelectCustomerForOrde
                     placeholder="2780-000"
                     value={newPostalCode}
                     onChange={(e) => setNewPostalCode(e.target.value)}
-                    className="w-full p-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 font-mono"
+                    className="w-full p-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
                   />
                 </div>
                 <div>
@@ -266,7 +401,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ onSelectCustomerForOrde
                   className="w-full p-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800"
                 />
               </div>
-              <button type="submit" className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors">
+              <button type="submit" className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors cursor-pointer">
                 Registar Cliente
               </button>
             </form>
@@ -280,7 +415,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ onSelectCustomerForOrde
           <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-3xl max-w-sm w-full p-5 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800">
             <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-2">
               <h3 className="font-extrabold text-sm uppercase">Editar Cliente</h3>
-              <button onClick={() => setEditingCustomer(null)}><X size={16} /></button>
+              <button type="button" onClick={() => setEditingCustomer(null)}><X size={16} /></button>
             </div>
             <form onSubmit={handleSaveEdit} className="space-y-3 text-xs">
               <div>
@@ -290,6 +425,15 @@ export const FrequentCustomersView: React.FC<Props> = ({ onSelectCustomerForOrde
                   value={editingCustomer.name}
                   onChange={(e) => setEditingCustomer({ ...editingCustomer, name: e.target.value })}
                   className="w-full p-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 font-bold"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Telemóvel</label>
+                <input
+                  type="text"
+                  value={editingCustomer.phone || ''}
+                  onChange={(e) => setEditingCustomer({ ...editingCustomer, phone: e.target.value })}
+                  className="w-full p-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
                 />
               </div>
               <div>
@@ -308,7 +452,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ onSelectCustomerForOrde
                     type="text"
                     value={editingCustomer.lastPostalCode || ''}
                     onChange={(e) => setEditingCustomer({ ...editingCustomer, lastPostalCode: e.target.value })}
-                    className="w-full p-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 font-mono"
+                    className="w-full p-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
                   />
                 </div>
                 <div>
@@ -330,7 +474,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ onSelectCustomerForOrde
                   rows={2}
                 />
               </div>
-              <button type="submit" className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors">
+              <button type="submit" className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors cursor-pointer">
                 Salvar Alterações
               </button>
             </form>

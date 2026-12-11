@@ -1,8 +1,8 @@
 import React from 'react';
-import { MarmitaOrder } from '../types';
+import { MarmitaOrder, OrderItem } from '../types';
 import { X, Printer, Share2, Calendar, Edit3 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { formatEur, formatPaymentMethodLabel, normalizeDeliveryZone } from '../utils/format';
+import { formatEur, formatPaymentMethodLabel, isOrderSettled, normalizeDeliveryZone } from '../utils/format';
 
 interface Props {
   order: MarmitaOrder;
@@ -17,6 +17,7 @@ export const OrderReceiptModal: React.FC<Props> = ({ order, onClose, onEditOrder
   };
 
   const isFiado = order.paymentMethod === 'fiado';
+  const settled = isOrderSettled(order);
 
   const handleShareWhatsApp = () => {
     const text = `*RECIBO MARMITA REAL*
@@ -26,7 +27,7 @@ Telemóvel: ${order.clientPhone || '—'}
 Morada: ${order.address || 'Takeaway (Santo Amaro, Oeiras)'}
 Total: ${formatEur(order.totalAmount)}
 Método: ${formatPaymentMethodLabel(order.paymentMethod)}${isFiado && order.creditDueDate ? ` (Vencimento: ${order.creditDueDate})` : ''}
-Estado: ${order.paymentConfirmed ? 'PAGO / LIQUIDADO' : 'PENDENTE DE PAGAMENTO'}
+Estado: ${settled ? 'PAGO / LIQUIDADO' : 'PENDENTE DE PAGAMENTO'}
 Obrigado pela preferência!`;
 
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
@@ -111,9 +112,9 @@ Obrigado pela preferência!`;
           <div className="flex justify-between items-center">
             <span className="text-slate-500 dark:text-slate-400">Estado de Pagamento:</span>
             <span className={`font-black uppercase text-[11px] ${
-              order.paymentConfirmed ? 'text-emerald-600 dark:text-emerald-400' : 'text-orange-600 dark:text-orange-400'
+              settled ? 'text-emerald-600 dark:text-emerald-400' : 'text-orange-600 dark:text-orange-400'
             }`}>
-              {order.paymentConfirmed ? 'PAGO / LIQUIDADO' : 'PENDENTE DE PAGAMENTO'}
+              {settled ? 'PAGO / LIQUIDADO' : 'PENDENTE DE PAGAMENTO'}
             </span>
           </div>
         </div>
@@ -121,7 +122,7 @@ Obrigado pela preferência!`;
         {/* Itens do Pedido */}
         <div className="border-t border-b border-slate-100 dark:border-slate-800 py-3 space-y-2 text-xs">
           <div className="space-y-1.5">
-            {order.items?.map((it: any, idx: number) => (
+            {order.items?.map((it: OrderItem, idx: number) => (
               <div key={idx} className="flex justify-between items-center">
                 <span className="font-medium">
                   <strong>{it.quantity}x</strong> {it.name}

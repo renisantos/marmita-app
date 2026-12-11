@@ -11,7 +11,15 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { approveCreditOrder, settleCreditOrder } from '../services/dataService';
-import { formatDateTimePt, formatEur, formatPaymentMethodLabel, isCreditOverdue } from '../utils/format';
+import {
+  formatDateTimePt,
+  formatEur,
+  formatPaymentMethodLabel,
+  getOrderOpenAmount,
+  isCreditOverdue,
+  isOrderOpenCredit,
+  isOrderSettled,
+} from '../utils/format';
 import type { MarmitaOrder } from '../types';
 
 interface Props {
@@ -30,13 +38,17 @@ export const OpenPaymentsView: React.FC<Props> = ({ orders, onOpenReceipt }) => 
   // Filter orders that are not settled and not cancelled
   const openOrders = useMemo(() => {
     return orders.filter(
-      (o) => !o.paymentConfirmed && o.status !== 'cancelado' && (o.debtAmount > 0 || o.totalAmount > 0)
+      (o) => !isOrderSettled(o) && o.status !== 'cancelado' && getOrderOpenAmount(o) > 0
     );
   }, [orders]);
 
   // Find overdue orders
   const overdueOrders = useMemo(() => {
-    return openOrders.filter((o) => isCreditOverdue(o.creditDueDate, o.paymentConfirmed));
+    return openOrders.filter((o) => isCreditOverdue(o.creditDueDate, isOrderSettled(o)));
+  }, [openOrders]);
+
+  const fiadoOpenOrders = useMemo(() => {
+    return openOrders.filter((o) => isOrderOpenCredit(o));
   }, [openOrders]);
 
   // Push Notifications with Strict Deduplication (sessionStorage)
@@ -99,8 +111,8 @@ export const OpenPaymentsView: React.FC<Props> = ({ orders, onOpenReceipt }) => 
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
     return openOrders.filter((o) => {
-      if (filterType === 'fiado' && o.paymentMethod !== 'fiado') return false;
-      if (filterType === 'overdue' && !isCreditOverdue(o.creditDueDate, o.paymentConfirmed)) return false;
+      if (filterType === 'fiado' && !isOrderOpenCredit(o)) return false;
+      if (filterType === 'overdue' && !isCreditOverdue(o.creditDueDate, isOrderSettled(o))) return false;
       if (q) {
         const matchName = o.clientName.toLowerCase().includes(q);
         const matchCode = o.orderCode.toLowerCase().includes(q);
@@ -112,11 +124,15 @@ export const OpenPaymentsView: React.FC<Props> = ({ orders, onOpenReceipt }) => 
   }, [openOrders, filterType, search]);
 
   const totalOpenValue = useMemo(() => {
-    return openOrders.reduce((sum, o) => sum + (o.debtAmount || o.totalAmount), 0);
+    return openOrders.reduce((sum, o) => sum + getOrderOpenAmount(o), 0);
   }, [openOrders]);
 
+  const totalFiadoValue = useMemo(() => {
+    return fiadoOpenOrders.reduce((sum, o) => sum + getOrderOpenAmount(o), 0);
+  }, [fiadoOpenOrders]);
+
   const totalOverdueValue = useMemo(() => {
-    return overdueOrders.reduce((sum, o) => sum + (o.debtAmount || o.totalAmount), 0);
+    return overdueOrders.reduce((sum, o) => sum + getOrderOpenAmount(o), 0);
   }, [overdueOrders]);
 
   const handleApproveCredit = async (order: MarmitaOrder) => {
@@ -125,23 +141,28 @@ export const OpenPaymentsView: React.FC<Props> = ({ orders, onOpenReceipt }) => 
     try {
       await approveCreditOrder(order, user);
       showToast(`Crédito aprovado para ${order.clientName}!`, 'success');
-    } catch {
-      showToast('Erro ao aprovar crédito.', 'error');
+    } catch (err) {
+      console.error('[OpenPaymentsView] Erro ao aprovar crédito:', err);
+      const msg = err instanceof Error ? err.message : 'Permissão negada ou falha de rede.';
+      showToast(`Erro ao aprovar crédito: ${msg}`, 'error');
     } finally {
       setProcessingId(null);
     }
   };
 
   const handleSettlePayment = async (order: MarmitaOrder) => {
-    if (!window.confirm(`Confirmar liquidação do pagamento de ${formatEur(order.totalAmount)} de ${order.clientName}?`)) {
+    const openAmount = getOrderOpenAmount(order);
+    if (!window.confirm(`Confirmar liquidação do pagamento de ${formatEur(openAmount)} de ${order.clientName}?`)) {
       return;
     }
     setProcessingId(order.id);
     try {
-      await settleCreditOrder(order);
+      await settleCreditOrder(order, user);
       showToast(`Pagamento de ${order.clientName} liquidado com sucesso!`, 'success');
-    } catch {
-      showToast('Erro ao liquidar pagamento.', 'error');
+    } catch (err) {
+      console.error('[OpenPaymentsView] Erro ao liquidar pagamento:', err);
+      const msg = err instanceof Error ? err.message : 'Permissão negada ou falha de escrita no Firestore.';
+      showToast(`Erro ao liquidar pagamento: ${msg}`, 'error');
     } finally {
       setProcessingId(null);
     }
@@ -196,14 +217,10 @@ export const OpenPaymentsView: React.FC<Props> = ({ orders, onOpenReceipt }) => 
             A Crédito ("Fiado")
           </span>
           <p className="text-base sm:text-xl font-black text-amber-600 dark:text-amber-400 tabular-nums">
-            {formatEur(
-              openOrders
-                .filter((o) => o.paymentMethod === 'fiado')
-                .reduce((s, o) => s + (o.debtAmount || o.totalAmount), 0)
-            )}
+            {formatEur(totalFiadoValue)}
           </p>
-          <span className="text-[10px] text-amber-700 dark:text-amber-400 block">
-            {openOrders.filter((o) => o.paymentMethod === 'fiado').length} clientes
+          <span className="text-[10px] text-amber-700 dark:text-amber-400 block tabular-nums">
+            {fiadoOpenOrders.length} {fiadoOpenOrders.length === 1 ? 'pedido em aberto' : 'pedidos em aberto'}
           </span>
         </div>
 
@@ -239,13 +256,13 @@ export const OpenPaymentsView: React.FC<Props> = ({ orders, onOpenReceipt }) => 
           </button>
           <button
             onClick={() => setFilterType('fiado')}
-            className={`py-1.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            className={`py-1.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer tabular-nums ${
               filterType === 'fiado'
                 ? 'bg-amber-600 text-white shadow-2xs'
                 : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800'
             }`}
           >
-            Apenas Fiado ({openOrders.filter((o) => o.paymentMethod === 'fiado').length})
+            Apenas Fiado ({fiadoOpenOrders.length})
           </button>
           <button
             onClick={() => setFilterType('overdue')}
@@ -279,9 +296,10 @@ export const OpenPaymentsView: React.FC<Props> = ({ orders, onOpenReceipt }) => 
           </div>
         ) : (
           filteredOrders.map((order) => {
-            const isFiado = order.paymentMethod === 'fiado';
-            const isOverdue = isCreditOverdue(order.creditDueDate, order.paymentConfirmed);
+            const isFiado = isOrderOpenCredit(order);
+            const isOverdue = isCreditOverdue(order.creditDueDate, isOrderSettled(order));
             const isProcessing = processingId === order.id;
+            const openAmount = getOrderOpenAmount(order);
 
             return (
               <div
@@ -363,7 +381,7 @@ export const OpenPaymentsView: React.FC<Props> = ({ orders, onOpenReceipt }) => 
                       <span className={`text-base font-black tabular-nums ${
                         isOverdue ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'
                       }`}>
-                        {formatEur(order.debtAmount || order.totalAmount)}
+                        {formatEur(openAmount)}
                       </span>
                     </div>
 

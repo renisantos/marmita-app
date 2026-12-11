@@ -34,8 +34,7 @@ import { subscribeUsers, getEligibleControllersPool, autoAllocateControllerFromP
 import { KNOWN_LOCALITIES } from '../utils/deliveryCalculator';
 import type { AppUser } from '../types';
 import { formatEur } from '../utils/format';
-import { db } from '../services/firebase';
-import { sanitizeFirestoreData, type FrequentCustomer } from '../utils/frequentCustomers';
+import { subscribeFrequentCustomersDocs, type FrequentCustomer } from '../utils/frequentCustomers';
 
 export const CartPage: React.FC = () => {
   const navigate = useNavigate();
@@ -101,16 +100,12 @@ export const CartPage: React.FC = () => {
 
   useEffect(() => {
     getEligibleControllersPool().then(setControllersPool).catch(() => undefined);
-    if ((!isClient && !isStaff) && db) {
-      import('firebase/firestore').then(({ collection, getDocs }) => {
-        getDocs(collection(db!, 'customers')).then((snap) => {
-          const list: FrequentCustomer[] = [];
-          snap.forEach((d) => list.push({ id: d.id, ...d.data() } as FrequentCustomer));
-          setFrequentCustomers(list);
-        }).catch(() => undefined);
-      });
+    if (!isClient && !isStaff) {
+      const unsub = subscribeFrequentCustomersDocs(setFrequentCustomers);
+      return () => unsub();
     }
-  }, [isClient]);
+    return undefined;
+  }, [isClient, isStaff]);
 
   const handleSelectFrequentCustomer = (c: FrequentCustomer) => {
     setPosClientName(c.name);
@@ -202,18 +197,6 @@ export const CartPage: React.FC = () => {
 
 
       const order = await submitOrder(selectableClients, posData);
-
-      // Atualiza clientes frequentes se for operador
-      if (posData?.clientName) {
-        void sanitizeFirestoreData({
-          clientName: posData.clientName,
-          clientPhone: posData.clientPhone,
-          address,
-          deliveryPostalCode: postalCode,
-          deliveryLocality: localityId,
-          totalAmount: order.totalAmount,
-        });
-      }
 
       showToast(`Encomenda ${order.orderCode} registada com sucesso!`, 'success');
       navigate('/orders');

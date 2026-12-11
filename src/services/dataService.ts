@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured } from './firebase';
 import { sanitizeFirestoreData } from '../utils/firestoreSanitize';
+import { upsertFrequentCustomerFromOrder } from '../utils/frequentCustomers';
 import { DISH_ICON_PRESETS } from '../config/dishAssets';
 import { SEED_MENU, SEED_ORDERS, SEED_USERS, SUPER_ADMIN_ACCESS_KEY } from './seedData';
 import type {
@@ -957,25 +958,58 @@ export function subscribeOrders(
 
   if (isFirebaseConfigured && db) {
     const ordersCol = collection(db, 'orders');
+
+    if (currentUser.role === 'controller') {
+      const qByController = query(ordersCol, where('controllerId', '==', currentUser.id));
+      const qByAssigned = query(ordersCol, where('assignedControllerId', '==', currentUser.id));
+
+      let byControllerDocs: MarmitaOrder[] = [];
+      let byAssignedDocs: MarmitaOrder[] = [];
+
+      const emitMerged = () => {
+        const mergedMap = new Map<string, MarmitaOrder>();
+        [...byControllerDocs, ...byAssignedDocs].forEach((ord) => {
+          mergedMap.set(ord.id, ord);
+        });
+        const sorted = Array.from(mergedMap.values()).sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+        onChange(sorted);
+      };
+
+      const unsub1 = onSnapshot(qByController, (snap) => {
+        byControllerDocs = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<MarmitaOrder, 'id'>),
+        }));
+        emitMerged();
+      });
+
+      const unsub2 = onSnapshot(qByAssigned, (snap) => {
+        byAssignedDocs = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<MarmitaOrder, 'id'>),
+        }));
+        emitMerged();
+      });
+
+      return () => {
+        unsub1();
+        unsub2();
+      };
+    }
+
     const q = (isGlobalManager || isStaffRole)
       ? query(ordersCol, orderBy('createdAt', 'desc'))
-      : currentUser.role === 'controller'
-        ? query(
-            ordersCol,
-            where('controllerId', '==', currentUser.id),
-            orderBy('createdAt', 'desc')
-          )
-        : query(
-            ordersCol,
-            where('clientId', '==', currentUser.id),
-            orderBy('createdAt', 'desc')
-          );
+      : query(ordersCol, where('clientId', '==', currentUser.id));
 
     return onSnapshot(q, (snap) => {
-      const list = snap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<MarmitaOrder, 'id'>),
-      }));
+      const list = snap.docs
+        .map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<MarmitaOrder, 'id'>),
+        }))
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
       onChange(list);
     });
   }
@@ -1042,8 +1076,8 @@ export async function createOrder(input: {
     }));
 
   const isController = input.currentUser.role === 'controller';
-  let finalControllerId = input.assignedControllerId || input.currentUser.role === 'controller' ? input.currentUser.id : null;
-  let finalControllerName = input.assignedControllerName || input.controllerName || (isController ? input.currentUser.name : null);
+  let finalControllerId: string | null = null;
+  let finalControllerName: string | null = null;
   
   if (input.assignedControllerId) {
     finalControllerId = input.assignedControllerId;
@@ -1094,6 +1128,10 @@ export async function createOrder(input: {
     paymentMethod: input.paymentMethod,
     nif: input.nif?.trim() || '',
     paymentConfirmed: isPaid,
+    paymentStatus: isPaid ? 'paid' : 'pending',
+    isPaid,
+    settledAt: isPaid ? now : null,
+    settledBy: isPaid ? (input.currentUser.name || input.currentUser.accessKey || 'Sistema') : null,
     deliveryZone: input.deliveryZone || '',
     estimatedDistanceKm: input.estimatedDistanceKm || 0,
     deliveryPostalCode: input.deliveryPostalCode || '',
@@ -1104,7 +1142,8 @@ export async function createOrder(input: {
     creditStatus: input.creditStatus || (input.paymentMethod === 'fiado' ? 'pending_approval' : 'none'),
     creditApprovedBy: isCreditApproved ? input.currentUser.name : null,
     creditApprovedAt: isCreditApproved ? now : null,
-    creditSettledAt: null,
+    creditSettledAt: isPaid && input.paymentMethod === 'fiado' ? now : null,
+    creditSettledBy: isPaid && input.paymentMethod === 'fiado' ? (input.currentUser.name || input.currentUser.accessKey || 'Sistema') : null,
     createdById: input.currentUser.id,
     createdByRole: input.currentUser.role,
     createdAt: now,
@@ -1114,7 +1153,12 @@ export async function createOrder(input: {
 
   if (isFirebaseConfigured && db) {
     const docRef = await addDoc(collection(db, 'orders'), sanitizeFirestoreData(payload));
-    return { id: docRef.id, ...payload };
+    const createdOrder: MarmitaOrder = { id: docRef.id, ...payload };
+    // Sincronizar cliente em Clientes Frequentes automaticamente (especialmente em crédito / fiado ou pedidos POS)
+    if (payload.paymentMethod === 'fiado' || payload.orderOrigin === 'pos_operator' || payload.clientPhone) {
+      await upsertFrequentCustomerFromOrder(createdOrder, { incrementStats: true }).catch(() => undefined);
+    }
+    return createdOrder;
   }
 
   ensureLocalSeeded();
@@ -1122,23 +1166,43 @@ export async function createOrder(input: {
   const created: MarmitaOrder = { id, ...payload };
   const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
   writeJson(LS_KEYS.orders, [created, ...current]);
+  if (payload.paymentMethod === 'fiado' || payload.orderOrigin === 'pos_operator' || payload.clientPhone) {
+    await upsertFrequentCustomerFromOrder(created, { incrementStats: true }).catch(() => undefined);
+  }
   return created;
 }
 
 export async function updateOrderStatus(
   order: MarmitaOrder,
   nextStatus: OrderStatus,
-  paymentConfirmed?: boolean
+  paymentConfirmed?: boolean,
+  settledByUser?: AppUser | null
 ): Promise<void> {
   const now = new Date().toISOString();
-  const isPaid = paymentConfirmed ?? (nextStatus === 'entregue' ? order.paymentConfirmed : order.paymentConfirmed);
-  
+  const isPaid = paymentConfirmed ?? Boolean(order.paymentConfirmed || order.isPaid || order.paymentStatus === 'paid');
+  const actorName = (settledByUser?.name || settledByUser?.accessKey || order.assignedControllerName || order.controllerName || 'Operador').trim();
+  const wasFiado =
+    order.paymentMethod === 'fiado' ||
+    order.creditStatus === 'approved' ||
+    order.creditStatus === 'pending_approval';
+
   const patch: Partial<MarmitaOrder> = {
     status: nextStatus,
     paymentConfirmed: isPaid,
+    paymentStatus: isPaid ? 'paid' : 'pending',
+    isPaid,
     paidAmount: isPaid ? order.totalAmount : 0,
     debtAmount: isPaid ? 0 : order.totalAmount,
     paidAt: isPaid ? (order.paidAt || now) : null,
+    settledAt: isPaid ? (order.settledAt || now) : null,
+    settledBy: isPaid ? (order.settledBy || actorName) : null,
+    ...(isPaid && wasFiado
+      ? {
+          creditStatus: 'settled',
+          creditSettledAt: order.creditSettledAt || now,
+          creditSettledBy: order.creditSettledBy || actorName,
+        }
+      : {}),
     updatedAt: now,
   };
 
@@ -1163,6 +1227,9 @@ export async function approveCreditOrder(order: MarmitaOrder, approver: AppUser)
   const assignedName = order.assignedControllerName || order.controllerName || (approver.role === 'controller' ? approver.name : null);
 
   const patch: Partial<MarmitaOrder> = {
+    paymentConfirmed: false,
+    paymentStatus: 'pending',
+    isPaid: false,
     creditStatus: 'approved',
     creditApprovedBy: approverName,
     creditApprovedAt: now,
@@ -1174,14 +1241,16 @@ export async function approveCreditOrder(order: MarmitaOrder, approver: AppUser)
   };
 
   if (isFirebaseConfigured && db) {
+    if (!order.id) throw new Error('Identificador da encomenda não encontrado.');
     await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
-    return;
+  } else {
+    ensureLocalSeeded();
+    const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
+    const updated = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
+    writeJson(LS_KEYS.orders, updated);
   }
 
-  ensureLocalSeeded();
-  const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
-  const updated = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
-  writeJson(LS_KEYS.orders, updated);
+  await upsertFrequentCustomerFromOrder({ ...order, ...patch }, { incrementStats: false }).catch(() => undefined);
 }
 
 export async function putOrderOnCredit(
@@ -1197,9 +1266,19 @@ export async function putOrderOnCredit(
 
   const patch: Partial<MarmitaOrder> = {
     paymentMethod: 'fiado',
+    paymentConfirmed: false,
+    paymentStatus: 'pending',
+    isPaid: false,
+    paidAmount: 0,
+    debtAmount: order.totalAmount,
+    paidAt: null,
+    settledAt: null,
+    settledBy: null,
     creditStatus: 'approved',
     creditApprovedBy: approverName,
     creditApprovedAt: now,
+    creditSettledAt: null,
+    creditSettledBy: null,
     creditDueDate: creditDueDate.trim(),
     controllerId: assignedId,
     controllerName: assignedName,
@@ -1209,37 +1288,54 @@ export async function putOrderOnCredit(
   };
 
   if (isFirebaseConfigured && db) {
+    if (!order.id) throw new Error('Identificador da encomenda não encontrado.');
     await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
-    return;
+  } else {
+    ensureLocalSeeded();
+    const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
+    const updated = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
+    writeJson(LS_KEYS.orders, updated);
   }
 
-  ensureLocalSeeded();
-  const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
-  const updated = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
-  writeJson(LS_KEYS.orders, updated);
+  await upsertFrequentCustomerFromOrder({ ...order, ...patch }, { incrementStats: false }).catch(() => undefined);
 }
 
-export async function settleCreditOrder(order: MarmitaOrder): Promise<void> {
+export async function settleCreditOrder(order: MarmitaOrder, settler?: AppUser | null): Promise<void> {
   const now = new Date().toISOString();
+  const settlerName = (settler?.name || settler?.accessKey || order.assignedControllerName || order.controllerName || 'Controller').trim();
+  const wasCredit =
+    order.paymentMethod === 'fiado' ||
+    order.creditStatus === 'approved' ||
+    order.creditStatus === 'pending_approval';
+
   const patch: Partial<MarmitaOrder> = {
     paymentConfirmed: true,
+    paymentStatus: 'paid',
+    isPaid: true,
     paidAmount: order.totalAmount,
     debtAmount: 0,
     paidAt: now,
+    settledAt: now,
+    settledBy: settlerName,
+    creditStatus: wasCredit ? 'settled' : (order.creditStatus || 'none'),
     creditSettledAt: now,
+    creditSettledBy: settlerName,
+    updatedBy: settlerName,
     updatedAt: now,
   };
 
   if (isFirebaseConfigured && db) {
     if (!order.id) throw new Error('Identificador da encomenda não encontrado.');
     await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
-    return;
+  } else {
+    ensureLocalSeeded();
+    const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
+    const updated = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
+    writeJson(LS_KEYS.orders, updated);
   }
 
-  ensureLocalSeeded();
-  const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
-  const updated = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
-  writeJson(LS_KEYS.orders, updated);
+  // Mantém o perfil do cliente atualizado em Clientes Frequentes após liquidação
+  await upsertFrequentCustomerFromOrder({ ...order, ...patch }, { incrementStats: false }).catch(() => undefined);
 }
 
 
@@ -1333,9 +1429,24 @@ export async function updateFullOrder(
 ): Promise<void> {
   const now = new Date().toISOString();
   const editorName = editor.name?.trim() || editor.accessKey || 'Admin';
+  const isPaid = Boolean(patch.paymentConfirmed);
+  const isFiado = patch.paymentMethod === 'fiado';
 
   const fullPatch: Partial<MarmitaOrder> = {
     ...patch,
+    paymentStatus: isPaid ? 'paid' : 'pending',
+    isPaid,
+    settledAt: isPaid ? (patch.paidAt || now) : null,
+    settledBy: isPaid ? editorName : null,
+    creditStatus: isFiado
+      ? isPaid
+        ? 'settled'
+        : patch.creditStatus === 'settled' || patch.creditStatus === 'none' || !patch.creditStatus
+          ? 'approved'
+          : patch.creditStatus
+      : 'none',
+    creditSettledAt: isFiado && isPaid ? now : null,
+    creditSettledBy: isFiado && isPaid ? editorName : null,
     lastEditedBy: editorName,
     lastEditedAt: now,
     updatedAt: now,
@@ -1344,13 +1455,16 @@ export async function updateFullOrder(
   if (isFirebaseConfigured && db) {
     if (!orderId) throw new Error('Identificador da encomenda não encontrado.');
     await updateDoc(doc(db, 'orders', orderId), sanitizeFirestoreData(fullPatch));
-    return;
+  } else {
+    ensureLocalSeeded();
+    const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
+    const updated = current.map((o) => (o.id === orderId ? { ...o, ...fullPatch } : o));
+    writeJson(LS_KEYS.orders, updated);
   }
 
-  ensureLocalSeeded();
-  const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
-  const updated = current.map((o) => (o.id === orderId ? { ...o, ...fullPatch } : o));
-  writeJson(LS_KEYS.orders, updated);
+  if (isFiado || fullPatch.clientPhone) {
+    await upsertFrequentCustomerFromOrder(fullPatch, { incrementStats: false }).catch(() => undefined);
+  }
 }
 
 export async function revertOrderPayment(
@@ -1365,9 +1479,15 @@ export async function revertOrderPayment(
   const isFiado = newPaymentMethod === 'fiado';
   const patch: Partial<MarmitaOrder> = {
     paymentConfirmed: false,
+    paymentStatus: 'pending',
+    isPaid: false,
     paidAmount: 0,
     debtAmount: order.totalAmount,
     paidAt: null,
+    settledAt: null,
+    settledBy: null,
+    creditSettledAt: null,
+    creditSettledBy: null,
     paymentMethod: newPaymentMethod,
     creditStatus: isFiado ? 'approved' : 'none',
     creditDueDate: isFiado ? (creditDueDate || null) : null,
@@ -1378,13 +1498,16 @@ export async function revertOrderPayment(
   if (isFirebaseConfigured && db) {
     if (!order.id) throw new Error('Identificador da encomenda não encontrado.');
     await updateDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(patch));
-    return;
+  } else {
+    ensureLocalSeeded();
+    const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
+    const updated = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
+    writeJson(LS_KEYS.orders, updated);
   }
 
-  ensureLocalSeeded();
-  const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
-  const updated = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
-  writeJson(LS_KEYS.orders, updated);
+  if (isFiado) {
+    await upsertFrequentCustomerFromOrder({ ...order, ...patch }, { incrementStats: false }).catch(() => undefined);
+  }
 }
 
 export async function updateCreditDueDate(

@@ -5,9 +5,7 @@ import { useToast } from '../contexts/ToastContext';
 import { subscribeMenu, createOrder, getEcommerceSettings, DEFAULT_ECOMMERCE_SETTINGS, getEligibleControllersPool, autoAllocateControllerFromPool } from '../services/dataService';
 import type { AppUser } from '../types';
 import { calculateDeliveryFee } from '../utils/deliveryCalculator';
-import { FrequentCustomer, sanitizeFirestoreData } from '../utils/frequentCustomers';
-import { collection, getDocs } from 'firebase/firestore';
-import { db } from '../services/firebase';
+import { FrequentCustomer, subscribeFrequentCustomersDocs } from '../utils/frequentCustomers';
 import type { MarmitaDish, CartItem, PaymentMethod, EcommerceSettings } from '../types';
 import { formatEur, normalizeDeliveryZone } from '../utils/format';
 
@@ -51,16 +49,13 @@ export const NewManualOrderModal: React.FC<Props> = ({ onClose, initialCustomer,
     getEcommerceSettings().then(setSettings).catch(() => undefined);
     getEligibleControllersPool().then(setControllersPool).catch(() => undefined);
     
-    // Load frequent customers
-    if (db) {
-      getDocs(collection(db, 'customers')).then((snap) => {
-        const list: FrequentCustomer[] = [];
-        snap.forEach((d) => list.push({ id: d.id, ...d.data() } as FrequentCustomer));
-        setFrequentCustomers(list);
-      }).catch(() => undefined);
-    }
+    // Load frequent customers in real time
+    const unsubCustomers = subscribeFrequentCustomersDocs(setFrequentCustomers);
     
-    return () => unsub();
+    return () => {
+      unsub();
+      unsubCustomers();
+    };
   }, []);
 
   const handleSelectCustomer = (c: FrequentCustomer) => {
@@ -213,16 +208,6 @@ export const NewManualOrderModal: React.FC<Props> = ({ onClose, initialCustomer,
         orderOrigin: 'pos_operator',
         creditDueDate: paymentMethod === 'fiado' ? creditDueDate : null,
         creditStatus: paymentMethod === 'fiado' ? (autoApproveCredit ? 'approved' : 'pending_approval') : 'none',
-      });
-
-      // Update frequent customers collection silently
-      void sanitizeFirestoreData({
-        clientName: clientName.trim(),
-        clientPhone: clientPhone.trim(),
-        address: address.trim(),
-        deliveryPostalCode: postalCode.trim(),
-        deliveryLocality: locality.trim(),
-        totalAmount,
       });
 
       showToast(`Pedido ${created.orderCode} criado com sucesso!`, 'success');

@@ -115,8 +115,70 @@ export function formatPaymentMethodLabel(method: string): string {
   }
 }
 
-export function isCreditOverdue(dueDate?: string | null, paymentConfirmed?: boolean): boolean {
-  if (paymentConfirmed || !dueDate) return false;
+export function isOrderSettled(order: {
+  paymentConfirmed?: boolean;
+  isPaid?: boolean;
+  paymentStatus?: string | null;
+  creditStatus?: string | null;
+  paidAmount?: number;
+  debtAmount?: number;
+  totalAmount?: number;
+}): boolean {
+  if (order.paymentConfirmed === true || order.isPaid === true) return true;
+  if (order.paymentStatus === 'paid' || order.creditStatus === 'settled') return true;
+  if (
+    typeof order.debtAmount === 'number' &&
+    order.debtAmount <= 0 &&
+    typeof order.paidAmount === 'number' &&
+    typeof order.totalAmount === 'number' &&
+    order.totalAmount > 0 &&
+    order.paidAmount >= order.totalAmount
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function getOrderOpenAmount(order: {
+  status?: string;
+  paymentConfirmed?: boolean;
+  isPaid?: boolean;
+  paymentStatus?: string | null;
+  creditStatus?: string | null;
+  paidAmount?: number;
+  debtAmount?: number;
+  totalAmount?: number;
+}): number {
+  if (order.status === 'cancelado' || isOrderSettled(order)) return 0;
+  const rawDebt =
+    typeof order.debtAmount === 'number'
+      ? order.debtAmount
+      : Math.max(0, Number(order.totalAmount || 0) - Number(order.paidAmount || 0));
+  return Number(Math.max(0, rawDebt).toFixed(2));
+}
+
+export function isOrderOpenCredit(order: {
+  status?: string;
+  paymentMethod?: string;
+  paymentConfirmed?: boolean;
+  isPaid?: boolean;
+  paymentStatus?: string | null;
+  creditStatus?: string | null;
+  paidAmount?: number;
+  debtAmount?: number;
+  totalAmount?: number;
+}): boolean {
+  if (order.status === 'cancelado' || isOrderSettled(order)) return false;
+  if (order.creditStatus === 'rejected') return false;
+  return (
+    order.paymentMethod === 'fiado' ||
+    order.creditStatus === 'approved' ||
+    order.creditStatus === 'pending_approval'
+  );
+}
+
+export function isCreditOverdue(dueDate?: string | null, settled?: boolean): boolean {
+  if (settled || !dueDate) return false;
   // Considera o final do dia da data de vencimento
   const due = new Date(dueDate);
   if (Number.isNaN(due.getTime())) return false;

@@ -14,7 +14,16 @@ import { useToast } from '../contexts/ToastContext';
 import { subscribeOrders, updateOrderStatus, addReview, approveCreditOrder, settleCreditOrder, putOrderOnCredit, reassignOrderController, getEligibleControllersPool, revertOrderPayment, updateCreditDueDate } from '../services/dataService';
 import type { AppUser } from '../types';
 import type { MarmitaOrder, OrderStatus, PaymentMethod } from '../types';
-import { formatDateTimePt, formatEur, normalizeDeliveryZone, isCreditOverdue, ORDER_STATUS_META } from '../utils/format';
+import {
+  formatDateTimePt,
+  formatEur,
+  normalizeDeliveryZone,
+  getOrderOpenAmount,
+  isCreditOverdue,
+  isOrderOpenCredit,
+  isOrderSettled,
+  ORDER_STATUS_META,
+} from '../utils/format';
 
 const STATUS_FILTERS: Array<{ id: 'todos' | OrderStatus; label: string }> = [
   { id: 'todos', label: 'Todos' },
@@ -100,10 +109,17 @@ export const OrdersPage: React.FC = () => {
     setUpdatingId(order.id);
     triggerHaptic();
     try {
-      await updateOrderStatus(order, nextStatus, paymentConfirmed);
-      showToast(`Estado atualizado para "${ORDER_STATUS_META[nextStatus].label}".`, 'success');
-    } catch {
-      showToast('Não foi possível atualizar o estado do pedido.', 'error');
+      await updateOrderStatus(order, nextStatus, paymentConfirmed, user);
+      showToast(
+        paymentConfirmed
+          ? `Pagamento de ${order.clientName} confirmado e liquidado!`
+          : `Estado atualizado para "${ORDER_STATUS_META[nextStatus].label}".`,
+        'success'
+      );
+    } catch (err) {
+      console.error('[OrdersPage] Erro ao atualizar estado:', err);
+      const msg = err instanceof Error ? err.message : 'Não foi possível atualizar o estado do pedido.';
+      showToast(msg, 'error');
     } finally {
       setUpdatingId(null);
     }
@@ -158,7 +174,7 @@ export const OrdersPage: React.FC = () => {
 
   return (
     <>
-      {receiptOrder && <OrderReceiptModal order={receiptOrder as any} onClose={() => setReceiptOrder(null)} onEditOrder={(ord) => setEditingOrder(ord)} />}
+      {receiptOrder && <OrderReceiptModal order={receiptOrder} onClose={() => setReceiptOrder(null)} onEditOrder={(ord) => setEditingOrder(ord)} />}
       {isManualModalOpen && <NewManualOrderModal onClose={() => setIsManualModalOpen(false)} onOrderCreated={() => setIsManualModalOpen(false)} />}
     <div className="min-h-dvh bg-slate-50 dark:bg-[#020617] pb-[calc(92px+env(safe-area-inset-bottom,0px))] transition-colors relative">
       <AppHeader
@@ -196,13 +212,13 @@ export const OrdersPage: React.FC = () => {
               }`}
             >
               <span>Pagamentos em Aberto</span>
-              {orders.filter((o) => isCreditOverdue(o.creditDueDate, o.paymentConfirmed)).length > 0 ? (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-rose-600 text-white font-black animate-pulse">
-                  {orders.filter((o) => isCreditOverdue(o.creditDueDate, o.paymentConfirmed)).length} em atraso
+              {orders.filter((o) => !isOrderSettled(o) && o.status !== 'cancelado' && isCreditOverdue(o.creditDueDate, isOrderSettled(o))).length > 0 ? (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-rose-600 text-white font-black animate-pulse tabular-nums">
+                  {orders.filter((o) => !isOrderSettled(o) && o.status !== 'cancelado' && isCreditOverdue(o.creditDueDate, isOrderSettled(o))).length} em atraso
                 </span>
               ) : (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold">
-                  {orders.filter((o) => !o.paymentConfirmed && o.status !== 'cancelado').length}
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold tabular-nums">
+                  {orders.filter((o) => !isOrderSettled(o) && o.status !== 'cancelado' && getOrderOpenAmount(o) > 0).length}
                 </span>
               )}
             </button>
@@ -327,11 +343,11 @@ export const OrdersPage: React.FC = () => {
                     <div className="tabular-nums text-base font-extrabold text-slate-900 dark:text-white">
                       {formatEur(order.totalAmount)}
                     </div>
-                    {order.paymentConfirmed ? (
+                    {isOrderSettled(order) ? (
                       <div className="text-[11px] font-bold text-emerald-600 dark:text-emerald-500">Pago</div>
                     ) : (
                       <div className="tabular-nums text-[11px] font-bold text-orange-700 dark:text-orange-500">
-                        Pagar: {order.paymentMethod}
+                        Pagar: {order.paymentMethod === 'fiado' ? 'Fiado' : order.paymentMethod}
                       </div>
                     )}
                   </div>
@@ -379,7 +395,7 @@ export const OrdersPage: React.FC = () => {
                         </span>
                       </div>
                       {item.observations && (
-                        <span className="text-[10px] text-orange-600 dark:text-orange-400 italic">Notas: {item.observations}</span>
+                        <span className="text-[10px] text-orange-600 dark:text-orange-400 not-italic">Notas: {item.observations}</span>
                       )}
                     </li>
                   ))}
@@ -389,7 +405,7 @@ export const OrdersPage: React.FC = () => {
                       <span className="text-[11px] flex gap-1 items-center">
                         Taxa de Entrega 
                         {order.deliveryZone && <span className="bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-1.5 py-0.5 rounded text-[10px] font-bold">{normalizeDeliveryZone(order.deliveryZone)}</span>}
-                        {(order as any).deliveryIsNight && <span className="bg-orange-100 text-orange-700 px-1 rounded text-[9px] font-bold">Noturno +50%</span>}
+                        {order.isNightRate && <span className="bg-orange-100 text-orange-700 px-1 rounded text-[9px] font-bold">Noturno +50%</span>}
                       </span>
                       <span className="font-mono tabular-nums text-[11px] font-bold">{formatEur(order.deliveryFee)}</span>
                     </li>
@@ -463,7 +479,7 @@ export const OrdersPage: React.FC = () => {
                     )}
 
                     {/* Reversão de Pagamento por engano (Controller no seu pedido) */}
-                    {isController && (order.assignedControllerId === user?.id || order.controllerId === user?.id) && order.paymentConfirmed && (
+                    {isController && (order.assignedControllerId === user?.id || order.controllerId === user?.id) && isOrderSettled(order) && (
                       <button
                         type="button"
                         onClick={() => {
@@ -479,7 +495,7 @@ export const OrdersPage: React.FC = () => {
                     )}
 
                     {/* Ajuste de Vencimento de Crédito (Controller no seu pedido) */}
-                    {isController && (order.assignedControllerId === user?.id || order.controllerId === user?.id) && order.paymentMethod === 'fiado' && !order.paymentConfirmed && (
+                    {isController && (order.assignedControllerId === user?.id || order.controllerId === user?.id) && isOrderOpenCredit(order) && (
                       <button
                         type="button"
                         onClick={() => {
@@ -494,39 +510,59 @@ export const OrdersPage: React.FC = () => {
                     )}
 
                     {/* Ações de Crédito e Pagamento */}
-                    {(!isClient && !isStaff) && !order.paymentConfirmed && order.paymentMethod !== 'fiado' && (
+                    {(!isClient && !isStaff) && !isOrderSettled(order) && !isOrderOpenCredit(order) && (
                       <button
                         type="button"
                         disabled={isUpdating}
                         onClick={() => setCreditOrderModal(order)}
-                        className="py-1 px-2.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-xs font-bold flex items-center gap-1 transition-all"
+                        className="py-1 px-2.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-xs font-bold flex items-center gap-1 transition-all cursor-pointer"
                       >
                         <HandCoins size={12} /> Pôr a Crédito
                       </button>
                     )}
-                    {(!isClient && !isStaff) && order.paymentMethod === 'fiado' && order.creditStatus === 'pending_approval' && (
+                    {(!isClient && !isStaff) && !isOrderSettled(order) && order.paymentMethod === 'fiado' && order.creditStatus === 'pending_approval' && (
                       <button
                         type="button"
+                        disabled={isUpdating}
                         onClick={async () => {
                           if (!user) return;
-                          await approveCreditOrder(order, user);
-                          showToast('Crédito aprovado!', 'success');
+                          setUpdatingId(order.id);
+                          try {
+                            await approveCreditOrder(order, user);
+                            showToast('Crédito aprovado!', 'success');
+                          } catch (err) {
+                            console.error('[OrdersPage] Erro ao aprovar crédito:', err);
+                            showToast(err instanceof Error ? err.message : 'Erro ao aprovar crédito.', 'error');
+                          } finally {
+                            setUpdatingId(null);
+                          }
                         }}
-                        className="py-1 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1 transition-all"
+                        className="py-1 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50"
                       >
                         <ShieldCheck size={12} /> Aprovar Crédito
                       </button>
                     )}
-                    {(!isClient && !isStaff) && !order.paymentConfirmed && (
+                    {(!isClient && !isStaff) && !isOrderSettled(order) && (
                       <button
                         type="button"
+                        disabled={isUpdating}
                         onClick={async () => {
-                          if (window.confirm(`Liquidar pagamento de ${formatEur(order.totalAmount)} de ${order.clientName}?`)) {
-                            await settleCreditOrder(order);
-                            showToast('Pagamento liquidado!', 'success');
+                          const openVal = getOrderOpenAmount(order);
+                          if (!window.confirm(`Liquidar pagamento de ${formatEur(openVal)} de ${order.clientName}?`)) {
+                            return;
+                          }
+                          setUpdatingId(order.id);
+                          try {
+                            await settleCreditOrder(order, user);
+                            showToast(`Pagamento de ${order.clientName} liquidado com sucesso!`, 'success');
+                          } catch (err) {
+                            console.error('[OrdersPage] Erro ao liquidar pagamento:', err);
+                            showToast(err instanceof Error ? err.message : 'Erro ao liquidar pagamento no Firestore.', 'error');
+                          } finally {
+                            setUpdatingId(null);
                           }
                         }}
-                        className="py-1 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 transition-all"
+                        className="py-1 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50"
                       >
                         <Check size={12} /> Liquidar
                       </button>
@@ -606,12 +642,12 @@ export const OrdersPage: React.FC = () => {
                       </button>
                     )}
 
-                    {!order.paymentConfirmed && (order.status as string) !== 'cancelado' && (
+                    {!isOrderSettled(order) && (order.status as string) !== 'cancelado' && (
                       <button
                         type="button"
                         disabled={isUpdating}
                         onClick={() => handleChangeStatus(order, order.status, true)}
-                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-slate-900 dark:bg-slate-100 px-3 py-2 text-xs font-bold text-white dark:text-slate-900 transition-colors"
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-slate-900 dark:bg-slate-100 px-3 py-2 text-xs font-bold text-white dark:text-slate-900 transition-colors cursor-pointer"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         <span>Confirmar Pagamento</span>

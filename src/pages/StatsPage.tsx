@@ -28,8 +28,16 @@ import {
   addPromoCode, 
   deletePromoCode 
 } from '../services/dataService';
-import type { MarmitaOrder, Review, PromoCode } from '../types';
-import { formatDateTimePt, formatEur, formatPaymentMethodLabel, isCreditOverdue } from '../utils/format';
+import type { MarmitaOrder, Review, PromoCode, PromoCodeType } from '../types';
+import {
+  formatDateTimePt,
+  formatEur,
+  formatPaymentMethodLabel,
+  getOrderOpenAmount,
+  isCreditOverdue,
+  isOrderOpenCredit,
+  isOrderSettled,
+} from '../utils/format';
 
 type PeriodFilter = 'today' | '7days' | 'month' | 'all';
 
@@ -92,22 +100,22 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
   const metrics = useMemo(() => {
     const totalSales = periodOrders.reduce((sum, o) => sum + o.totalAmount, 0);
     const totalPaid = periodOrders.reduce(
-      (sum, o) => sum + (o.paymentConfirmed ? o.totalAmount : (o.paidAmount || 0)), 
+      (sum, o) => sum + (isOrderSettled(o) ? o.totalAmount : (o.paidAmount || 0)), 
       0
     );
     const totalPending = periodOrders.reduce(
-      (sum, o) => sum + (!o.paymentConfirmed ? (o.debtAmount || o.totalAmount) : 0), 
+      (sum, o) => sum + getOrderOpenAmount(o), 
       0
     );
     const totalCreditFiado = periodOrders
-      .filter((o) => o.paymentMethod === 'fiado' && !o.paymentConfirmed)
-      .reduce((sum, o) => sum + (o.debtAmount || o.totalAmount), 0);
+      .filter((o) => isOrderOpenCredit(o))
+      .reduce((sum, o) => sum + getOrderOpenAmount(o), 0);
 
     const overdueOrders = periodOrders.filter(
-      (o) => isCreditOverdue(o.creditDueDate, o.paymentConfirmed)
+      (o) => !isOrderSettled(o) && isCreditOverdue(o.creditDueDate, isOrderSettled(o))
     );
     const totalOverdue = overdueOrders.reduce(
-      (sum, o) => sum + (o.debtAmount || o.totalAmount), 
+      (sum, o) => sum + getOrderOpenAmount(o), 
       0
     );
 
@@ -295,6 +303,7 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
 
           {activeOperationalTab === 'customers' ? (
             <FrequentCustomersView
+              orders={orders}
               onSelectCustomerForOrder={(c) => {
                 setSelectedCustomer(c);
                 setIsManualOrderOpen(true);
@@ -560,7 +569,7 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
                 />
                 <select
                   value={promoType}
-                  onChange={(e) => setPromoType(e.target.value as any)}
+                  onChange={(e) => setPromoType(e.target.value as PromoCodeType)}
                   className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white outline-none focus:border-orange-500 font-medium"
                 >
                   <option value="percentage">% Desconto</option>
