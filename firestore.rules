@@ -421,7 +421,7 @@ service cloud.firestore {
     // ------------------------------------------------------------------------
     
     match /customers/{customerId} {
-      allow delete: if request.auth != null && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'super_admin';
+      allow delete: if hasRole('super_admin');
       allow read, write: if request.auth != null && (
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['controller', 'admin', 'super_admin']
       );
@@ -429,7 +429,8 @@ service cloud.firestore {
 
     match /orders/{orderId} {
       allow read: if isAdminOrSuper()
-        || (hasRole('controller') && resource.data.controllerId == currentSession().userId)
+        || hasRole('controller')
+        || hasRole('staff') || hasRole('kitchen') || hasRole('courier') || hasRole('seller')
         || (hasRole('user') && resource.data.clientId == currentSession().userId);
 
       allow create: if isActiveMember() && isValidOrder(request.resource.data) && (

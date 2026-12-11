@@ -39,7 +39,7 @@ import { sanitizeFirestoreData, type FrequentCustomer } from '../utils/frequentC
 
 export const CartPage: React.FC = () => {
   const navigate = useNavigate();
-  const { user, isController, canAccessOrders, isClient } = useAuth();
+  const { user, isController, canAccessOrders, isClient, isStaff } = useAuth();
   const {
     items,
     savedItems,
@@ -98,7 +98,7 @@ export const CartPage: React.FC = () => {
   const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
 
   useEffect(() => {
-    if (!isClient && db) {
+    if ((!isClient && !isStaff) && db) {
       import('firebase/firestore').then(({ collection, getDocs }) => {
         getDocs(collection(db!, 'customers')).then((snap) => {
           const list: FrequentCustomer[] = [];
@@ -168,7 +168,7 @@ export const CartPage: React.FC = () => {
   const handleSubmitOrder = async () => {
     setSubmitting(true);
     try {
-      const posData = !isClient && posClientName.trim() ? {
+      const posData = (!isClient && !isStaff) && posClientName.trim() ? {
         clientName: posClientName.trim(),
         clientPhone: posClientPhone.trim(),
         sellerName: posSellerName.trim() || user?.name || 'Operador Balcão',

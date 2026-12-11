@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle2, Clock, Search, Truck, RotateCcw, Star, ChefHat, FileText, Trash2, ShieldCheck, Check, Plus } from 'lucide-react';
+import { CheckCircle2, Clock, Search, Truck, RotateCcw, Star, ChefHat, FileText, Trash2, ShieldCheck, Check, Plus, HandCoins } from 'lucide-react';
 import { OpenPaymentsView } from '../components/OpenPaymentsView';
 import { OrderReceiptModal } from '../components/OrderReceiptModal';
 import { NewManualOrderModal } from '../components/NewManualOrderModal';
@@ -24,7 +24,7 @@ const STATUS_FILTERS: Array<{ id: 'todos' | OrderStatus; label: string }> = [
 
 export const OrdersPage: React.FC = () => {
   const navigate = useNavigate();
-  const { user, isController, isClient, isAdmin, isSuperAdmin } = useAuth();
+  const { user, isController, isClient, isStaff, isAdmin, isSuperAdmin } = useAuth();
   const { addFromMenu } = useCart();
   const { showToast, triggerHaptic } = useToast();
 
@@ -42,6 +42,9 @@ export const OrdersPage: React.FC = () => {
   const [submittingReview, setSubmittingReview] = useState(false);
   const [receiptOrder, setReceiptOrder] = useState<MarmitaOrder | null>(null);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
+  const [creditOrderModal, setCreditOrderModal] = useState<MarmitaOrder | null>(null);
+  const [creditModalDate, setCreditModalDate] = useState('');
+
 
   useEffect(() => {
     if (!user) return;
@@ -152,7 +155,7 @@ export const OrdersPage: React.FC = () => {
 
       <main className="mx-auto max-w-2xl space-y-3.5 px-4 pt-4">
         {/* Toggle de Abas: Todos os Pedidos vs Pagamentos em Aberto */}
-        {!isClient && (
+        {(!isClient && !isStaff) && (
           <div className="flex rounded-2xl bg-slate-200/80 dark:bg-slate-800 p-1 gap-1">
             <button
               type="button"
@@ -189,7 +192,7 @@ export const OrdersPage: React.FC = () => {
         )}
 
         {/* View de Pagamentos em Aberto */}
-        {!isClient && activeMainTab === 'open_payments' ? (
+        {(!isClient && !isStaff) && activeMainTab === 'open_payments' ? (
           <OpenPaymentsView
             orders={orders}
             onOpenReceipt={(ord) => setReceiptOrder(ord)}
@@ -398,7 +401,7 @@ export const OrdersPage: React.FC = () => {
                 )}
 
                 
-                {!isClient && (
+                {(!isClient && !isStaff) && (
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button
                       onClick={() => setReceiptOrder(order)}
@@ -407,7 +410,17 @@ export const OrdersPage: React.FC = () => {
                       <FileText size={14} /> Recibo & Detalhes
                     </button>
                     {/* Ações de Crédito e Pagamento */}
-                    {!isClient && order.paymentMethod === 'fiado' && order.creditStatus === 'pending_approval' && (
+                    {(!isClient && !isStaff) && !order.paymentConfirmed && order.paymentMethod !== 'fiado' && (
+                      <button
+                        type="button"
+                        disabled={isUpdating}
+                        onClick={() => setCreditOrderModal(order)}
+                        className="py-1 px-2.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-xs font-bold flex items-center gap-1 transition-all"
+                      >
+                        <HandCoins size={12} /> Pôr a Crédito
+                      </button>
+                    )}
+                    {(!isClient && !isStaff) && order.paymentMethod === 'fiado' && order.creditStatus === 'pending_approval' && (
                       <button
                         type="button"
                         onClick={async () => {
@@ -420,7 +433,7 @@ export const OrdersPage: React.FC = () => {
                         <ShieldCheck size={12} /> Aprovar Crédito
                       </button>
                     )}
-                    {!isClient && !order.paymentConfirmed && (
+                    {(!isClient && !isStaff) && !order.paymentConfirmed && (
                       <button
                         type="button"
                         onClick={async () => {
@@ -471,7 +484,7 @@ export const OrdersPage: React.FC = () => {
                 )}
 
                 {/* Ações de Progressão de Estado (Admin / Controller) */}
-                {!isClient && (order.status as string) !== 'cancelado' && (
+                {(!isClient && !isStaff) && (order.status as string) !== 'cancelado' && (
                   <div className="mt-3 flex flex-wrap gap-2">
                     {order.status === 'recebido' && (
                       <button
@@ -522,7 +535,7 @@ export const OrdersPage: React.FC = () => {
                     )}
                   </div>
                 )}
-                {!isClient && (order.status as string) !== 'cancelado' && order.status !== 'entregue' && (
+                {(!isClient && !isStaff) && (order.status as string) !== 'cancelado' && order.status !== 'entregue' && (
                    <div className="mt-2 text-center">
                     <button
                       onClick={() => handleChangeStatus(order, 'cancelado')}
@@ -541,7 +554,7 @@ export const OrdersPage: React.FC = () => {
       </main>
 
       {/* Botão de Ação '+' Flutuante na zona inferior acima da barra de navegação */}
-      {!isClient && (
+      {(!isClient && !isStaff) && (
         <button
           type="button"
           onClick={() => setIsManualModalOpen(true)}
@@ -551,6 +564,74 @@ export const OrdersPage: React.FC = () => {
           <Plus size={20} strokeWidth={2.5} />
           <span className="text-xs font-black uppercase tracking-wider">Novo Pedido</span>
         </button>
+      )}
+
+
+      {/* Modal de "Pôr a Crédito" */}
+      {creditOrderModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-sm w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800">
+            <h3 className="font-black text-sm uppercase text-slate-900 dark:text-white">Pôr a Crédito ("Fiado")</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Transformar o pedido #{creditOrderModal.orderCode} em crédito pendente. Indique a data de pagamento obrigatória.
+            </p>
+            <input
+              type="date"
+              required
+              min={new Date().toISOString().split('T')[0]}
+              value={creditModalDate}
+              onChange={(e) => setCreditModalDate(e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold text-slate-900 dark:text-white"
+            />
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => { setCreditOrderModal(null); setCreditModalDate(''); }}
+                className="flex-1 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl font-bold text-xs"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!creditModalDate) {
+                    showToast('A data de pagamento é obrigatória.', 'error');
+                    return;
+                  }
+                  const due = new Date(creditModalDate);
+                  const today = new Date();
+                  today.setHours(0,0,0,0);
+                  if (Number.isNaN(due.getTime()) || due < today) {
+                    showToast('A data não pode ser anterior a hoje.', 'error');
+                    return;
+                  }
+                  
+                  try {
+                    const { doc, updateDoc } = await import('firebase/firestore');
+                    const { db } = await import('../services/firebase');
+                    if (db) {
+                      await updateDoc(doc(db, 'orders', creditOrderModal.id), {
+                        paymentMethod: 'fiado',
+                        creditStatus: 'approved',
+                        creditApprovedBy: user?.name,
+                        creditApprovedAt: new Date().toISOString(),
+                        creditDueDate: creditModalDate
+                      });
+                    }
+                    showToast('Pedido colocado a crédito com sucesso.', 'success');
+                    setCreditOrderModal(null);
+                    setCreditModalDate('');
+                  } catch (e) {
+                    showToast('Erro ao atualizar.', 'error');
+                  }
+                }}
+                className="flex-1 py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs shadow-sm"
+              >
+                Confirmar Crédito
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Review Modal */}

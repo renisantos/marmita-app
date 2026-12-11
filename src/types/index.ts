@@ -1,4 +1,4 @@
-export type UserRole = 'super_admin' | 'admin' | 'controller' | 'user';
+export type UserRole = 'super_admin' | 'admin' | 'controller' | 'staff' | 'kitchen' | 'courier' | 'seller' | 'user';
 
 export type OrderStatus = 'recebido' | 'em_preparacao' | 'pronto' | 'entregue' | 'cancelado';
 export type DeliveryMode = 'delivery' | 'takeaway';

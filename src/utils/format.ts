@@ -39,6 +39,10 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   super_admin: 'Super Admin',
   admin: 'Admin',
   controller: 'Controller',
+  staff: 'Staff',
+  kitchen: 'Cozinha',
+  courier: 'Estafeta',
+  seller: 'Vendedor',
   user: 'Cliente',
 };
 
@@ -46,6 +50,10 @@ export const ROLE_DESCRIPTIONS: Record<UserRole, string> = {
   super_admin: 'App Dev & Administrador Global',
   admin: 'Gestor Global de Vendas',
   controller: 'Vendedor / Responsável de Carteira',
+  staff: 'Staff / Apoio',
+  kitchen: 'Equipa de Cozinha',
+  courier: 'Estafeta / Entregas',
+  seller: 'Parceiro / Vendedor',
   user: 'Cliente Final',
 };
 

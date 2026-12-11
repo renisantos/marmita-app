@@ -17,6 +17,7 @@ interface AuthContextValue {
   isAdmin: boolean;
   isController: boolean;
   isClient: boolean;
+  isStaff: boolean;
   canAccessOrders: boolean;
   canManageUsers: boolean;
   canManageMenu: boolean;
@@ -125,6 +126,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const isAdmin = role === 'admin';
     const isController = role === 'controller';
     const isClient = role === 'user';
+    const isStaff = ['staff', 'kitchen', 'courier', 'seller'].includes(role || '');
 
     return {
       user,
@@ -133,6 +135,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isAdmin,
       isController,
       isClient,
+      isStaff,
       canAccessOrders: isSuperAdmin || isAdmin || isController,
       canManageUsers: isSuperAdmin || isAdmin,
       canManageMenu: isSuperAdmin || isAdmin,

@@ -18,7 +18,7 @@ interface TabItem {
 }
 
 export const BottomTabBar: React.FC = () => {
-  const { isClient } = useAuth();
+  const { isClient, isStaff } = useAuth();
   const { totalItems } = useCart();
   const { triggerHaptic } = useToast();
 
@@ -28,7 +28,7 @@ export const BottomTabBar: React.FC = () => {
     { to: '/orders', label: 'Pedidos', icon: ClipboardList },
   ];
 
-  if (!isClient) {
+  if (!isClient && !isStaff) {
     tabs.push({ to: '/stats', label: 'Operação', icon: BarChart3 });
   }
 

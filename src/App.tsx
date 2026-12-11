@@ -11,7 +11,7 @@ import { OrdersPage } from './pages/OrdersPage';
 import { StatsPage } from './pages/StatsPage';
 
 const AppShell: React.FC = () => {
-  const { user, loading, isClient } = useAuth();
+  const { user, loading, isClient, isStaff } = useAuth();
 
   if (loading) {
     return (
@@ -37,11 +37,11 @@ const AppShell: React.FC = () => {
           <Route path="/orders" element={<OrdersPage />} />
           <Route
             path="/stats"
-            element={!isClient ? <StatsPage /> : <Navigate to="/menu" replace />}
+            element={(!isClient && !isStaff) ? <StatsPage /> : <Navigate to="/menu" replace />}
           />
           <Route
             path="/customers"
-            element={!isClient ? <StatsPage defaultTab="customers" /> : <Navigate to="/menu" replace />}
+            element={(!isClient && !isStaff) ? <StatsPage defaultTab="customers" /> : <Navigate to="/menu" replace />}
           />
           <Route path="*" element={<Navigate to="/menu" replace />} />
         </Routes>
