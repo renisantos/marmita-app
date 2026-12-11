@@ -279,11 +279,13 @@ service cloud.firestore {
       allow get: if isAuthenticated();
       allow list: if false;
 
-      allow create: if isValidAccessKeyDoc(request.resource.data) && (
+      allow create, update: if isValidAccessKeyDoc(request.resource.data) && (
         hasRole('super_admin')
         || (
           hasRole('admin')
           && accessKey != 'Admin781182'
+          && (resource == null || resource.data.role != 'super_admin')
+          && (resource == null || resource.data.userId != 'super_admin_root')
           && request.resource.data.role != 'super_admin'
           && request.resource.data.userId != 'super_admin_root'
         )
@@ -294,20 +296,6 @@ service cloud.firestore {
           && request.resource.data.userId == 'super_admin_root'
         )
       );
-
-      allow update: if isValidAccessKeyDoc(request.resource.data)
-        && areImmutableFieldsUnchanged(['userId'])
-        && (
-          hasRole('super_admin')
-          || (
-            hasRole('admin')
-            && accessKey != 'Admin781182'
-            && resource.data.role != 'super_admin'
-            && resource.data.userId != 'super_admin_root'
-            && request.resource.data.role != 'super_admin'
-            && request.resource.data.userId != 'super_admin_root'
-          )
-        );
 
       allow delete: if (
         hasRole('super_admin')

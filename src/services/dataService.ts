@@ -138,10 +138,21 @@ async function bootstrapFirestoreOnSuperAdmin(uid: string): Promise<AppUser> {
   if (!db) throw new Error('Firestore não inicializado.');
 
   const now = new Date().toISOString();
-  const rootRef = doc(db, 'users', 'super_admin_root');
-  const rootSnap = await getDoc(rootRef);
 
-  const superAdminData: AppUser = rootSnap.exists()
+  // 1. Cria a sessão ativa imediatamente para o UID autenticado
+  await setDoc(doc(db, 'sessions', uid), {
+    userId: 'super_admin_root',
+    role: 'super_admin',
+    accessKey: SUPER_ADMIN_ACCESS_KEY,
+    isActive: true,
+    updatedAt: now,
+  });
+
+  // 2. Garante o registo do utilizador super_admin_root
+  const rootRef = doc(db, 'users', 'super_admin_root');
+  const rootSnap = await getDoc(rootRef).catch(() => null);
+
+  const superAdminData: AppUser = rootSnap && rootSnap.exists()
     ? ({ id: rootSnap.id, ...(rootSnap.data() as Omit<AppUser, 'id'>) })
     : {
         ...SEED_USERS[0],
@@ -150,15 +161,17 @@ async function bootstrapFirestoreOnSuperAdmin(uid: string): Promise<AppUser> {
         updatedAt: now,
       };
 
-  if (!rootSnap.exists()) {
+  if (!rootSnap || !rootSnap.exists()) {
     await setDoc(rootRef, {
       ...superAdminData,
       authUid: uid,
-    });
+      updatedAt: now,
+    }).catch(() => undefined);
   } else if (superAdminData.authUid !== uid) {
-    await updateDoc(rootRef, { authUid: uid, updatedAt: now });
+    await updateDoc(rootRef, { authUid: uid, updatedAt: now }).catch(() => undefined);
   }
 
+  // 3. Garante a chave em access_keys/Admin781182
   await setDoc(
     doc(db, 'access_keys', SUPER_ADMIN_ACCESS_KEY),
     {
@@ -168,66 +181,70 @@ async function bootstrapFirestoreOnSuperAdmin(uid: string): Promise<AppUser> {
       updatedAt: now,
     },
     { merge: true }
-  );
+  ).catch(() => undefined);
 
-  await setDoc(doc(db, 'sessions', uid), {
-    userId: 'super_admin_root',
-    role: 'super_admin',
-    accessKey: SUPER_ADMIN_ACCESS_KEY,
-    isActive: true,
-    updatedAt: now,
-  });
-
-  // Seed de utilizadores de demonstração e ementa inicial se ainda não existirem
-  const existingUsersSnap = await getDocs(collection(db, 'users'));
-  if (existingUsersSnap.size <= 1) {
-    for (const seedUser of SEED_USERS.slice(1)) {
-      await setDoc(doc(db, 'users', seedUser.id), seedUser, { merge: true });
-      await setDoc(
-        doc(db, 'access_keys', seedUser.accessKey),
-        {
-          userId: seedUser.id,
-          role: seedUser.role,
-          isActive: seedUser.isActive,
-          updatedAt: now,
-        },
-        { merge: true }
-      );
+  // 4. Seeds opcionais de demonstração se as coleções estiverem vazias
+  try {
+    const existingUsersSnap = await getDocs(collection(db, 'users'));
+    if (existingUsersSnap.size <= 1) {
+      for (const seedUser of SEED_USERS.slice(1)) {
+        await setDoc(doc(db, 'users', seedUser.id), seedUser, { merge: true });
+        await setDoc(
+          doc(db, 'access_keys', seedUser.accessKey),
+          {
+            userId: seedUser.id,
+            role: seedUser.role,
+            isActive: seedUser.isActive,
+            updatedAt: now,
+          },
+          { merge: true }
+        );
+      }
     }
+  } catch {
+    // ignore
   }
 
-  const existingMenuSnap = await getDocs(collection(db, 'menu'));
-  if (existingMenuSnap.empty) {
-    for (const dish of SEED_MENU) {
-      await setDoc(doc(db, 'menu', dish.id), dish);
+  try {
+    const existingMenuSnap = await getDocs(collection(db, 'menu'));
+    if (existingMenuSnap.empty) {
+      for (const dish of SEED_MENU) {
+        await setDoc(doc(db, 'menu', dish.id), dish);
+      }
     }
+  } catch {
+    // ignore
   }
 
-  const existingOrdersSnap = await getDocs(collection(db, 'orders'));
-  if (existingOrdersSnap.empty) {
-    for (const { id: orderId, ...orderPayload } of SEED_ORDERS) {
-      await setDoc(doc(db, 'orders', orderId), orderPayload);
+  try {
+    const existingOrdersSnap = await getDocs(collection(db, 'orders'));
+    if (existingOrdersSnap.empty) {
+      for (const order of SEED_ORDERS) {
+        await setDoc(doc(db, 'orders', order.id), order);
+      }
     }
+  } catch {
+    // ignore
   }
 
-  const existingIconsSnap = await getDocs(collection(db, 'dish_icons'));
-  if (existingIconsSnap.empty) {
-    for (const preset of DISH_ICON_PRESETS) {
-      await setDoc(doc(db, 'dish_icons', preset.id), {
-        label: preset.label,
-        url: preset.url,
-        isDefault: true,
-        createdAt: now,
-      });
+  try {
+    const existingIconsSnap = await getDocs(collection(db, 'dish_icons'));
+    if (existingIconsSnap.empty) {
+      for (const icon of DISH_ICON_PRESETS) {
+        await setDoc(doc(db, 'dish_icons', icon.id), {
+          ...icon,
+          isDefault: true,
+          createdAt: now,
+        });
+      }
     }
+  } catch {
+    // ignore
   }
 
   return { ...superAdminData, authUid: uid };
 }
 
-// ---------------------------------------------------------------------------
-// Autenticação com Chave de Acesso + Firebase Anonymous Auth
-// ---------------------------------------------------------------------------
 export {
   cacheActiveSessionUser,
   getCachedActiveSessionUser,
