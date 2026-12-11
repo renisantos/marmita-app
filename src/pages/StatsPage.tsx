@@ -11,7 +11,8 @@ import {
   Users,
   UtensilsCrossed,
   ArrowUpRight,
-  Clock
+  Clock,
+  BadgeEuro
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { AppHeader } from '../components/AppHeader';
@@ -99,6 +100,28 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
       return true; // 'all'
     });
   }, [orders, period]);
+
+  // Métricas Específicas do Controller (Para Visão Operacional)
+  const controllerMetrics = useMemo(() => {
+    if (!user || !isController) return null;
+    const selfDeliveries = periodOrders.filter(
+      (o) => (o.assignedControllerId === user.id || o.controllerId === user.id) && o.deliveryMode === 'delivery'
+    );
+
+    const receivedDeliveryFees = selfDeliveries.filter(o => isOrderSettled(o)).reduce((sum, o) => sum + (o.deliveryFee || 0), 0);
+    const pendingDeliveryFees = selfDeliveries.filter(o => !isOrderSettled(o)).reduce((sum, o) => sum + (o.deliveryFee || 0), 0);
+    const totalDeliveryFees = receivedDeliveryFees + pendingDeliveryFees;
+    const commissionTotal = periodOrders.filter(o => o.assignedControllerId === user.id || o.controllerId === user.id).reduce((sum, o) => sum + (o.commissionAmount || 0), 0);
+
+    return {
+      deliveriesCount: selfDeliveries.length,
+      receivedDeliveryFees,
+      pendingDeliveryFees,
+      totalDeliveryFees,
+      commissionTotal,
+      selfDeliveries
+    };
+  }, [periodOrders, user, isController]);
 
   // Métricas Consolidadas
   const metrics = useMemo(() => {
@@ -315,6 +338,52 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
             />
           ) : (
             <>
+        {isController && controllerMetrics && (
+          <section className="mb-4 space-y-4 not-italic">
+            <h2 className="text-sm font-black uppercase tracking-tight text-slate-900 dark:text-white">
+              Os Meus Valores a Receber
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="rounded-3xl border border-indigo-200 dark:border-indigo-800/80 bg-indigo-50 dark:bg-indigo-950/20 p-4 shadow-2xs flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
+                    <span>Taxas de Entrega</span>
+                    <Truck className="h-4 w-4" />
+                  </div>
+                  <div className="mt-2 text-2xl font-extrabold text-indigo-700 dark:text-indigo-400 tabular-nums">
+                    {formatEur(controllerMetrics.totalDeliveryFees)}
+                  </div>
+                </div>
+                <div className="mt-3 grid grid-cols-2 gap-2 text-xs border-t border-indigo-200 dark:border-indigo-800/60 pt-2">
+                  <div>
+                    <span className="block text-[10px] text-indigo-500 font-bold uppercase">Liquidado</span>
+                    <span className="font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400">{formatEur(controllerMetrics.receivedDeliveryFees)}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[10px] text-indigo-500 font-bold uppercase">Pendente</span>
+                    <span className="font-extrabold tabular-nums text-rose-600 dark:text-rose-400">{formatEur(controllerMetrics.pendingDeliveryFees)}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-3xl border border-amber-200 dark:border-amber-800/80 bg-amber-50 dark:bg-amber-950/20 p-4 shadow-2xs flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                    <span>Comissão de Vendas</span>
+                    <BadgeEuro className="h-4 w-4" />
+                  </div>
+                  <div className="mt-2 text-2xl font-extrabold text-amber-700 dark:text-amber-400 tabular-nums">
+                    {formatEur(controllerMetrics.commissionTotal)}
+                  </div>
+                </div>
+                <div className="mt-3 text-xs border-t border-amber-200 dark:border-amber-800/60 pt-2 text-amber-600 dark:text-amber-400/80">
+                  Ganhos sobre vendas efetivadas.
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
           {/* Seletor de Período */}
           <div className="flex rounded-2xl bg-slate-200/80 dark:bg-slate-800 p-1 gap-1">
             {(['today', '7days', 'month', 'all'] as PeriodFilter[]).map((p) => (
@@ -405,40 +474,54 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
             </div>
           </section>
 
-          {/* 2. Taxas de Entrega & Comissões */}
-          <section className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                <Truck size={14} className="text-indigo-500" />
-                <span>Logística: Taxas de Entrega & Zonas</span>
-              </h3>
-              <span className="text-xs font-extrabold text-indigo-600 dark:text-indigo-400">
-                Total: {formatEur(metrics.totalDeliveryFees)}
-              </span>
+          {/* 2. Taxas de Entrega & Comissões (Separadas logicamente e visualmente) */}
+          <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+                <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <Truck size={14} className="text-indigo-500 shrink-0" />
+                  <span>Logística (Taxas de Entrega p/ Controller)</span>
+                </h3>
+                <span className="text-xs font-extrabold text-indigo-600 dark:text-indigo-400 tabular-nums">
+                  {formatEur(metrics.totalDeliveryFees)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+                <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+                  <span className="text-[10px] text-slate-400 font-bold block uppercase">Zona 1 (Local)</span>
+                  <span className="font-extrabold tabular-nums text-slate-900 dark:text-white">{formatEur(metrics.zone1Fees)}</span>
+                </div>
+                <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+                  <span className="text-[10px] text-slate-400 font-bold block uppercase">Zona 2 (Alargada)</span>
+                  <span className="font-extrabold tabular-nums text-slate-900 dark:text-white">{formatEur(metrics.zone2Fees)}</span>
+                </div>
+                <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+                  <span className="text-[10px] text-slate-400 font-bold block uppercase">Zona 3 (Extra)</span>
+                  <span className="font-extrabold tabular-nums text-slate-900 dark:text-white">{formatEur(metrics.zone3Fees)}</span>
+                </div>
+                <div className="p-2.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
+                  <span className="text-[10px] text-amber-700 dark:text-amber-400 font-bold block uppercase">Noturno (+50%)</span>
+                  <span className="font-extrabold tabular-nums text-amber-800 dark:text-amber-300">{formatEur(metrics.nightSurchargeFees)}</span>
+                </div>
+              </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-xs">
-              <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
-                <span className="text-[10px] text-slate-400 font-bold block uppercase">Zona 1 (Local)</span>
-                <span className="font-extrabold text-slate-900 dark:text-white">{formatEur(metrics.zone1Fees)}</span>
+            <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+                <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <BadgeEuro size={14} className="text-amber-500 shrink-0" />
+                  <span>Comissão de Venda (Percentual)</span>
+                </h3>
+                <span className="text-xs font-extrabold text-amber-600 dark:text-amber-400 tabular-nums">
+                  {formatEur(metrics.totalCommission)}
+                </span>
               </div>
-              <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
-                <span className="text-[10px] text-slate-400 font-bold block uppercase">Zona 2 (Alargada)</span>
-                <span className="font-extrabold text-slate-900 dark:text-white">{formatEur(metrics.zone2Fees)}</span>
+              <div className="pt-2">
+                <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                  A comissão de venda é calculada com base no subtotal da encomenda (excluindo taxas de entrega) e é independente da rubrica logística.
+                </p>
               </div>
-              <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
-                <span className="text-[10px] text-slate-400 font-bold block uppercase">Zona 3 (Extra)</span>
-                <span className="font-extrabold text-slate-900 dark:text-white">{formatEur(metrics.zone3Fees)}</span>
-              </div>
-              <div className="p-2.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
-                <span className="text-[10px] text-amber-700 dark:text-amber-400 font-bold block uppercase">Noturno (+50%)</span>
-                <span className="font-extrabold text-amber-800 dark:text-amber-300">{formatEur(metrics.nightSurchargeFees)}</span>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-              <span className="text-slate-500">Comissões Totais a Vendedores:</span>
-              <span className="font-bold text-amber-600 dark:text-amber-400">{formatEur(metrics.totalCommission)}</span>
             </div>
           </section>
 
