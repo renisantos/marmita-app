@@ -892,6 +892,18 @@ export async function addReview(review: Omit<Review, 'id' | 'createdAt'>): Promi
   writeJson(LS_KEYS.reviews, [{ id, ...payload }, ...current]);
 }
 
+export async function deleteAppUser(userId: string, accessKey: string): Promise<void> {
+  if (isFirebaseConfigured && db) {
+    await deleteDoc(doc(db, 'users', userId));
+    await deleteDoc(doc(db, 'access_keys', accessKey));
+    return;
+  }
+
+  ensureLocalSeeded();
+  const users = readJson<AppUser[]>(LS_KEYS.users, SEED_USERS);
+  writeJson(LS_KEYS.users, users.filter(u => u.id !== userId));
+}
+
 // ---------------------------------------------------------------------------
 // Encomendas (Orders)
 // ---------------------------------------------------------------------------

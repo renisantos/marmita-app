@@ -300,7 +300,10 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if hasRole('super_admin') && accessKey != 'Admin781182';
+      allow delete: if (
+        hasRole('super_admin') 
+        || (hasRole('admin') && resource.data.role != 'super_admin' && resource.data.userId != 'super_admin_root')
+      ) && accessKey != 'Admin781182';
     }
 
     // ------------------------------------------------------------------------
@@ -362,7 +365,10 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if hasRole('super_admin') && userId != 'super_admin_root';
+      allow delete: if (
+        hasRole('super_admin')
+        || (hasRole('admin') && resource.data.role != 'super_admin')
+      ) && userId != 'super_admin_root';
     }
 
     // ------------------------------------------------------------------------
