@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle2, Clock, Search, Truck, RotateCcw, Star, ChefHat } from 'lucide-react';
+import { CheckCircle2, Clock, Search, Truck, RotateCcw, Star, ChefHat, FileText, Trash2, } from 'lucide-react';
+import { OrderReceiptModal } from '../components/OrderReceiptModal';
+import { NewManualOrderModal } from '../components/NewManualOrderModal';
+import { deleteDoc, doc, setDoc } from 'firebase/firestore';
+import { db } from '../services/firebase';
 import { AppHeader } from '../components/AppHeader';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
@@ -33,6 +37,8 @@ export const OrdersPage: React.FC = () => {
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
+  const [receiptOrder, setReceiptOrder] = useState<MarmitaOrder | null>(null);
+  const [isManualModalOpen, setIsManualModalOpen] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -127,6 +133,9 @@ export const OrdersPage: React.FC = () => {
   };
 
   return (
+    <>
+      {receiptOrder && <OrderReceiptModal order={receiptOrder as any} onClose={() => setReceiptOrder(null)} />}
+      {isManualModalOpen && <NewManualOrderModal onClose={() => setIsManualModalOpen(false)} onOrderCreated={async (ord) => { if(db) await setDoc(doc(db, 'orders', 'M-' + Date.now()), ord); }} />}
     <div className="min-h-dvh bg-slate-50 dark:bg-[#020617] pb-[calc(92px+env(safe-area-inset-bottom,0px))] transition-colors relative">
       <AppHeader
         title="Pedidos"
@@ -303,6 +312,24 @@ export const OrdersPage: React.FC = () => {
                       )}
                     </li>
                   ))}
+                  
+                  {isDelivery && order.deliveryFee > 0 && (
+                    <li className="flex justify-between items-center text-slate-500 pt-1 border-t border-slate-200">
+                      <span className="text-[11px] flex gap-1 items-center">
+                        Taxa de Entrega 
+                        {order.deliveryZone && <span className="bg-slate-200 px-1 rounded text-[9px] font-bold">Z{order.deliveryZone}</span>}
+                        {(order as any).deliveryIsNight && <span className="bg-orange-100 text-orange-700 px-1 rounded text-[9px] font-bold">Noturno +50%</span>}
+                      </span>
+                      <span className="font-mono tabular-nums text-[11px] font-bold">{formatEur(order.deliveryFee)}</span>
+                    </li>
+                  )}
+                  {!isDelivery && (
+                    <li className="flex justify-between items-center text-slate-500 pt-1 border-t border-slate-200">
+                      <span className="text-[11px]">Levantamento (Takeaway)</span>
+                      <span className="font-mono tabular-nums text-[11px] font-bold">0,00 €</span>
+                    </li>
+                  )}
+
                   {order.notes && (
                     <li className="border-t border-slate-200 dark:border-slate-700 pt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                       Instruções Gerais: {order.notes}
@@ -317,6 +344,31 @@ export const OrdersPage: React.FC = () => {
                     <span className="tabular-nums font-bold text-emerald-700 dark:text-emerald-500">
                       {formatEur(order.commissionAmount)}
                     </span>
+                  </div>
+                )}
+
+                
+                {!isClient && (
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      onClick={() => setReceiptOrder(order)}
+                      className="flex-1 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold flex items-center justify-center gap-1"
+                    >
+                      <FileText size={14} /> Recibo & Detalhes
+                    </button>
+                    {isSuperAdmin && (
+                      <button
+                        onClick={async () => {
+                           if(window.confirm('Apagar pedido permanentemente?')) {
+                              if(db) await deleteDoc(doc(db, 'orders', order.id));
+                           }
+                        }}
+                        className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg flex items-center justify-center transition-colors"
+                        title="Apagar permanentemente"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -454,5 +506,6 @@ export const OrdersPage: React.FC = () => {
         </div>
       )}
     </div>
+    </>
   );
 };

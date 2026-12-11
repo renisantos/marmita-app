@@ -419,6 +419,14 @@ service cloud.firestore {
     // ------------------------------------------------------------------------
     // Encomendas
     // ------------------------------------------------------------------------
+    
+    match /customers/{customerId} {
+      allow delete: if request.auth != null && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'super_admin';
+      allow read, write: if request.auth != null && (
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['controller', 'admin', 'super_admin']
+      );
+    }
+
     match /orders/{orderId} {
       allow read: if isAdminOrSuper()
         || (hasRole('controller') && resource.data.controllerId == currentSession().userId)
