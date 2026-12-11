@@ -29,6 +29,15 @@ import { SUPER_ADMIN_ACCESS_KEY } from '../services/seedData';
 import type { EcommerceSettings, AppUser, UserRole } from '../types';
 
 export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const handleSafeClose = () => {
+    if (isDirty) {
+      if (!window.confirm('Existem alterações não guardadas nas definições. Tem a certeza que deseja fechar sem guardar?')) {
+        return;
+      }
+    }
+    onClose();
+  };
+
   const { user, isSuperAdmin, isAdmin } = useAuth();
   const { theme, setTheme } = useTheme();
   const { showToast } = useToast();
@@ -37,6 +46,8 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [isDirty, setIsDirty] = useState(false);
+  const [timeWindowsInput, setTimeWindowsInput] = useState('');
 
   const [settings, setSettings] = useState<EcommerceSettings>(DEFAULT_ECOMMERCE_SETTINGS);
 
@@ -54,13 +65,16 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
       setLoading(true);
       getEcommerceSettings()
         .then((loaded) => {
-          setSettings({
+          const loadedSettings = {
             ...DEFAULT_ECOMMERCE_SETTINGS,
             ...loaded,
             zone1: { ...DEFAULT_ECOMMERCE_SETTINGS.zone1!, ...(loaded.zone1 || {}) },
             zone2: { ...DEFAULT_ECOMMERCE_SETTINGS.zone2!, ...(loaded.zone2 || {}) },
             zone3: { ...DEFAULT_ECOMMERCE_SETTINGS.zone3!, ...(loaded.zone3 || {}) },
-          });
+          };
+          setSettings(loadedSettings);
+          setTimeWindowsInput((loadedSettings.activeTimeWindows || []).join(', '));
+          setIsDirty(false);
         })
         .catch(() => showToast('Erro ao carregar definições', 'error'))
         .finally(() => setLoading(false));
@@ -75,13 +89,60 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   }, [canEditSettings, user]);
 
   const handleSave = async () => {
+    // 1. Validação de valores não negativos
+    if (
+      (settings.zone1?.fee ?? 0) < 0 ||
+      (settings.zone2?.fee ?? 0) < 0 ||
+      (settings.zone3?.fee ?? 0) < 0
+    ) {
+      showToast('A Taxa Base de entrega não pode ter valores negativos.', 'error');
+      return;
+    }
+    if (
+      (settings.zone1?.minOrder ?? 0) < 0 ||
+      (settings.zone2?.minOrder ?? 0) < 0 ||
+      (settings.zone3?.minOrder ?? 0) < 0
+    ) {
+      showToast('O Pedido Mínimo não pode ter valores negativos.', 'error');
+      return;
+    }
+
+    // 2. Coerência entre zonas
+    if ((settings.zone2?.minOrder ?? 0) < (settings.zone1?.minOrder ?? 0)) {
+      showToast('O Pedido Mínimo da Zona 2 não pode ser inferior ao da Zona 1.', 'error');
+      return;
+    }
+    if ((settings.zone3?.minOrder ?? 0) < (settings.zone2?.minOrder ?? 0)) {
+      showToast('O Pedido Mínimo da Zona 3 não pode ser inferior ao da Zona 2.', 'error');
+      return;
+    }
+
+    // 3. Validação das Janelas Horárias (formato HH:MM - HH:MM)
+    const rawWindows = timeWindowsInput.split(',').map((s) => s.trim()).filter(Boolean);
+    const windowRegex = /^(?:[A-Za-zÀ-ÿ0-9\s]+\s*\(\s*)?([01]\d|2[0-3]):[0-5]\d\s*-\s*([01]\d|2[0-3]):[0-5]\d(?:\s*\))?$/;
+    
+    for (const w of rawWindows) {
+      if (!windowRegex.test(w)) {
+        showToast(`Formato inválido na janela '${w}'. Utilize ex: '12:00 - 15:00' ou 'Almoço (12:00 - 15:00)'.`, 'error');
+        return;
+      }
+    }
+
+    const payloadToSave: EcommerceSettings = {
+      ...settings,
+      activeTimeWindows: rawWindows,
+      freeDeliveryThreshold: Math.max(0, settings.freeDeliveryThreshold ?? 0),
+    };
+
     setSaving(true);
     try {
-      await saveEcommerceSettings(settings);
-      showToast('Definições guardadas com sucesso!', 'success');
+      await saveEcommerceSettings(payloadToSave);
+      setSettings(payloadToSave);
+      setIsDirty(false);
+      showToast('Definições de Zonas e Logística guardadas com sucesso!', 'success');
       onClose();
     } catch {
-      showToast('Erro ao guardar definições', 'error');
+      showToast('Erro ao guardar definições.', 'error');
     } finally {
       setSaving(false);
     }
@@ -99,14 +160,34 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
 
   const handleCreateKey = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newKeyName.trim() || !newKeyCustom.trim()) return;
+    const cleanName = newKeyName.trim();
+    const cleanKey = newKeyCustom.trim();
+
+    if (!cleanName) {
+      showToast('Por favor insira um Nome / Identificador para a chave.', 'error');
+      return;
+    }
+    if (!cleanKey) {
+      showToast('Por favor insira ou gere uma Chave de Acesso.', 'error');
+      return;
+    }
+
+    // Validação de Chave Duplicada
+    const isDuplicate = fullUserList.some(
+      (u) => u.accessKey.toLowerCase() === cleanKey.toLowerCase()
+    );
+    if (isDuplicate) {
+      showToast('Esta chave de acesso já existe no sistema. Escolha ou gere outra.', 'error');
+      return;
+    }
+
     setSubmittingKey(true);
     try {
       await createAppUser({
-        name: newKeyName.trim(),
+        name: cleanName,
         phone: '',
         role: newKeyRole,
-        accessKey: newKeyCustom.trim(),
+        accessKey: cleanKey,
         commissionRate: newKeyRole === 'controller' ? 12 : 0,
       });
       setNewKeyName('');
@@ -191,7 +272,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
             </span>
           </div>
           <button
-            onClick={onClose}
+            onClick={handleSafeClose}
             className="rounded-full p-2 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer"
           >
             <X className="h-5 w-5" />
@@ -312,15 +393,16 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                               type="number"
                               step="0.5"
                               value={settings.zone1?.fee ?? 5}
-                              onChange={(e) =>
+                              onChange={(e) => {
                                 setSettings({
                                   ...settings,
                                   zone1: {
                                     ...settings.zone1!,
-                                    fee: Number(e.target.value),
+                                    fee: Math.max(0, Number(e.target.value)),
                                   },
-                                })
-                              }
+                                });
+                                setIsDirty(true);
+                              }}
                               className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-orange-500"
                             />
                           </div>
@@ -332,15 +414,16 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                               type="number"
                               step="1"
                               value={settings.zone1?.minOrder ?? 0}
-                              onChange={(e) =>
+                              onChange={(e) => {
                                 setSettings({
                                   ...settings,
                                   zone1: {
                                     ...settings.zone1!,
-                                    minOrder: Number(e.target.value),
+                                    minOrder: Math.max(0, Number(e.target.value)),
                                   },
-                                })
-                              }
+                                });
+                                setIsDirty(true);
+                              }}
                               className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-orange-500"
                             />
                           </div>
@@ -369,15 +452,16 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                               type="number"
                               step="0.5"
                               value={settings.zone2?.fee ?? 10}
-                              onChange={(e) =>
+                              onChange={(e) => {
                                 setSettings({
                                   ...settings,
                                   zone2: {
                                     ...settings.zone2!,
-                                    fee: Number(e.target.value),
+                                    fee: Math.max(0, Number(e.target.value)),
                                   },
-                                })
-                              }
+                                });
+                                setIsDirty(true);
+                              }}
                               className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-orange-500"
                             />
                           </div>
@@ -389,15 +473,16 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                               type="number"
                               step="1"
                               value={settings.zone2?.minOrder ?? 20}
-                              onChange={(e) =>
+                              onChange={(e) => {
                                 setSettings({
                                   ...settings,
                                   zone2: {
                                     ...settings.zone2!,
-                                    minOrder: Number(e.target.value),
+                                    minOrder: Math.max(0, Number(e.target.value)),
                                   },
-                                })
-                              }
+                                });
+                                setIsDirty(true);
+                              }}
                               className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-orange-500"
                             />
                           </div>
@@ -426,15 +511,16 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                               type="number"
                               step="0.5"
                               value={settings.zone3?.fee ?? 15}
-                              onChange={(e) =>
+                              onChange={(e) => {
                                 setSettings({
                                   ...settings,
                                   zone3: {
                                     ...settings.zone3!,
-                                    fee: Number(e.target.value),
+                                    fee: Math.max(0, Number(e.target.value)),
                                   },
-                                })
-                              }
+                                });
+                                setIsDirty(true);
+                              }}
                               className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-orange-500"
                             />
                           </div>
@@ -446,15 +532,16 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                               type="number"
                               step="1"
                               value={settings.zone3?.minOrder ?? 30}
-                              onChange={(e) =>
+                              onChange={(e) => {
                                 setSettings({
                                   ...settings,
                                   zone3: {
                                     ...settings.zone3!,
-                                    minOrder: Number(e.target.value),
+                                    minOrder: Math.max(0, Number(e.target.value)),
                                   },
-                                })
-                              }
+                                });
+                                setIsDirty(true);
+                              }}
                               className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-orange-500"
                             />
                           </div>
@@ -539,41 +626,55 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
 
                       {/* Entrega Grátis & Janelas */}
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                          Valor para Entrega Grátis (€)
-                        </label>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Valor para Entrega Grátis (€)
+                          </label>
+                          {(settings.freeDeliveryThreshold ?? 0) <= 0 ? (
+                            <span className="text-[10px] font-bold text-amber-700 dark:text-amber-400 bg-amber-100 dark:bg-amber-950/60 px-2 py-0.5 rounded-md">
+                              Desativada (sem limiar de oferta)
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 rounded-md">
+                              Ativa a partir de {settings.freeDeliveryThreshold} €
+                            </span>
+                          )}
+                        </div>
                         <input
                           type="number"
                           step="1"
+                          min="0"
                           value={settings.freeDeliveryThreshold}
-                          onChange={(e) =>
+                          onChange={(e) => {
                             setSettings({
                               ...settings,
-                              freeDeliveryThreshold: Number(e.target.value),
-                            })
-                          }
+                              freeDeliveryThreshold: Math.max(0, Number(e.target.value)),
+                            });
+                            setIsDirty(true);
+                          }}
                           className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-white outline-none focus:border-orange-500 transition-colors"
                         />
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+                          Defina como 0 para desativar a oferta de portes em todas as encomendas.
+                        </p>
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                          Janelas Horárias Ativas (separadas por vírgula)
+                          Janelas Horárias Ativas (formato 'HH:MM - HH:MM' separadas por vírgula)
                         </label>
                         <input
                           type="text"
-                          value={settings.activeTimeWindows.join(', ')}
-                          onChange={(e) =>
-                            setSettings({
-                              ...settings,
-                              activeTimeWindows: e.target.value
-                                .split(',')
-                                .map((s) => s.trim())
-                                .filter(Boolean),
-                            })
-                          }
-                          placeholder="Almoço (12:00 - 14:30), Jantar (19:30 - 22:30), Ceia (00:00 - 03:00)"
+                          value={timeWindowsInput}
+                          onChange={(e) => {
+                            setTimeWindowsInput(e.target.value);
+                            setIsDirty(true);
+                          }}
+                          placeholder="12:00 - 15:00, 19:30 - 22:30, 00:00 - 03:00"
                           className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-white outline-none focus:border-orange-500 transition-colors"
                         />
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+                          Validadas rigorosamente no formato 'HH:MM - HH:MM'.
+                        </p>
                       </div>
                     </div>
                   )}

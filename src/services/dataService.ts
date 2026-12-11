@@ -1018,6 +1018,8 @@ export async function createOrder(input: {
   deliveryPostalCode?: string;
   deliveryLocality?: string;
   isNightRate?: boolean;
+  creditDueDate?: string | null;
+  creditStatus?: 'none' | 'pending_approval' | 'approved' | 'rejected';
 }): Promise<MarmitaOrder> {
   const now = new Date().toISOString();
   const orderItems = input.items
@@ -1074,6 +1076,11 @@ export async function createOrder(input: {
     deliveryPostalCode: input.deliveryPostalCode || '',
     deliveryLocality: input.deliveryLocality || '',
     isNightRate: Boolean(input.isNightRate),
+    creditDueDate: input.creditDueDate || null,
+    creditStatus: input.creditStatus || (input.paymentMethod === 'fiado' ? 'pending_approval' : 'none'),
+    creditApprovedBy: null,
+    creditApprovedAt: null,
+    creditSettledAt: null,
     createdById: input.currentUser.id,
     createdByRole: input.currentUser.role,
     createdAt: now,
@@ -1120,4 +1127,47 @@ export async function updateOrderStatus(
   const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
   const next = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
   writeJson(LS_KEYS.orders, next);
+}
+
+
+export async function approveCreditOrder(order: MarmitaOrder, approver: AppUser): Promise<void> {
+  const now = new Date().toISOString();
+  const patch: Partial<MarmitaOrder> = {
+    creditStatus: 'approved',
+    creditApprovedBy: approver.name,
+    creditApprovedAt: now,
+    updatedAt: now,
+  };
+
+  if (isFirebaseConfigured && db) {
+    await updateDoc(doc(db, 'orders', order.id), patch);
+    return;
+  }
+
+  ensureLocalSeeded();
+  const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
+  const updated = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
+  writeJson(LS_KEYS.orders, updated);
+}
+
+export async function settleCreditOrder(order: MarmitaOrder): Promise<void> {
+  const now = new Date().toISOString();
+  const patch: Partial<MarmitaOrder> = {
+    paymentConfirmed: true,
+    paidAmount: order.totalAmount,
+    debtAmount: 0,
+    paidAt: now,
+    creditSettledAt: now,
+    updatedAt: now,
+  };
+
+  if (isFirebaseConfigured && db) {
+    await updateDoc(doc(db, 'orders', order.id), patch);
+    return;
+  }
+
+  ensureLocalSeeded();
+  const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
+  const updated = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
+  writeJson(LS_KEYS.orders, updated);
 }

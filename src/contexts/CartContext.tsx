@@ -57,6 +57,8 @@ interface CartContextValue {
   removePromoCode: () => void;
   paymentMethod: PaymentMethod;
   setPaymentMethod: (pm: PaymentMethod) => void;
+  creditDueDate: string;
+  setCreditDueDate: (date: string) => void;
   nif: string;
   setNif: (nif: string) => void;
 
@@ -97,6 +99,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [promoCodeInput, setPromoCodeInput] = useState<string>('');
   const [appliedPromo, setAppliedPromo] = useState<PromoCode | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('mbway');
+  const [creditDueDate, setCreditDueDate] = useState<string>('');
   const [nif, setNif] = useState<string>('');
 
   const [availablePromos, setAvailablePromos] = useState<PromoCode[]>([]);
@@ -336,6 +339,18 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
+      if (paymentMethod === 'fiado') {
+        if (!creditDueDate || !creditDueDate.trim()) {
+          throw new Error('Por favor selecione a Data de Pagamento / Vencimento para a compra a crédito ("Fiado").');
+        }
+        const due = new Date(creditDueDate);
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        if (Number.isNaN(due.getTime()) || due < today) {
+          throw new Error('A data de vencimento do crédito não pode ser anterior ao dia atual.');
+        }
+      }
+
       const client =
         user.role === 'controller' && selectedClientId
           ? clients.find((c) => c.id === selectedClientId) || null
@@ -351,6 +366,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         timeWindow,
         promoCode: appliedPromo?.code,
         paymentMethod,
+        creditDueDate: paymentMethod === 'fiado' ? creditDueDate : null,
         nif,
         subtotalAmount,
         discountAmount,
@@ -379,6 +395,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       timeWindow,
       appliedPromo,
       paymentMethod,
+      creditDueDate,
       nif,
       subtotalAmount,
       discountAmount,
@@ -420,6 +437,8 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         removePromoCode,
         paymentMethod,
         setPaymentMethod,
+        creditDueDate,
+        setCreditDueDate,
         nif,
         setNif,
         settings,

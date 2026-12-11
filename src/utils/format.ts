@@ -75,3 +75,39 @@ export const ORDER_STATUS_META: Record<
     dotClass: 'bg-rose-500',
   },
 };
+
+
+export function normalizeDeliveryZone(zone?: string | null): string {
+  if (!zone) return '';
+  const trimmed = zone.trim();
+  if (/^takeaway/i.test(trimmed)) return trimmed;
+  // Limpa prefixos repetidos como ZZona, Zona Zona, Z1, etc.
+  const clean = trimmed.replace(/^(?:Z(?:ona)?\s*)+/i, '').trim();
+  return clean ? `Zona ${clean}` : trimmed;
+}
+
+export function formatPaymentMethodLabel(method: string): string {
+  switch (method) {
+    case 'fiado':
+      return 'Crédito ("Fiado")';
+    case 'mbway':
+      return 'MB WAY';
+    case 'multibanco':
+      return 'Multibanco';
+    case 'cartao':
+      return 'Cartão';
+    case 'numerario':
+      return 'Numerário';
+    default:
+      return method;
+  }
+}
+
+export function isCreditOverdue(dueDate?: string | null, paymentConfirmed?: boolean): boolean {
+  if (paymentConfirmed || !dueDate) return false;
+  // Considera o final do dia da data de vencimento
+  const due = new Date(dueDate);
+  if (Number.isNaN(due.getTime())) return false;
+  due.setHours(23, 59, 59, 999);
+  return new Date().getTime() > due.getTime();
+}

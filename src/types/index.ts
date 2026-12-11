@@ -2,7 +2,9 @@ export type UserRole = 'super_admin' | 'admin' | 'controller' | 'user';
 
 export type OrderStatus = 'recebido' | 'em_preparacao' | 'pronto' | 'entregue' | 'cancelado';
 export type DeliveryMode = 'delivery' | 'takeaway';
-export type PaymentMethod = 'mbway' | 'multibanco' | 'cartao' | 'numerario';
+export type PaymentMethod = 'mbway' | 'multibanco' | 'cartao' | 'numerario' | 'fiado';
+
+export type CreditStatus = 'none' | 'pending_approval' | 'approved' | 'rejected';
 
 export interface AppUser {
   id: string;
@@ -99,6 +101,13 @@ export interface MarmitaOrder {
   createdAt: string;
   updatedAt: string;
   paidAt?: string | null;
+  // Campos de Pagamento a Crédito / Fiado
+  creditDueDate?: string | null;
+  creditStatus?: CreditStatus;
+  creditApprovedBy?: string | null;
+  creditApprovedAt?: string | null;
+  creditSettledAt?: string | null;
+
 }
 
 export interface DishIconItem {

@@ -1,28 +1,51 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Wallet, TrendingUp, Truck, Download, Star, Tag, PlusCircle, Trash2, } from 'lucide-react';
+import { 
+  Wallet, 
+  TrendingUp, 
+  Truck, 
+  Download, 
+  Tag, 
+  PlusCircle, 
+  Trash2, 
+  AlertTriangle,
+  Users,
+  UtensilsCrossed,
+  ArrowUpRight,
+  Clock
+} from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { AppHeader } from '../components/AppHeader';
+import { SettingsModal } from '../components/SettingsModal';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { subscribeOrders, subscribeReviews, subscribePromoCodes, addPromoCode, deletePromoCode } from '../services/dataService';
+import { 
+  subscribeOrders, 
+  subscribeReviews, 
+  subscribePromoCodes, 
+  addPromoCode, 
+  deletePromoCode 
+} from '../services/dataService';
 import type { MarmitaOrder, Review, PromoCode } from '../types';
-import { formatDateTimePt, formatEur } from '../utils/format';
+import { formatDateTimePt, formatEur, formatPaymentMethodLabel, isCreditOverdue } from '../utils/format';
+
+type PeriodFilter = 'today' | '7days' | 'month' | 'all';
 
 export const StatsPage: React.FC = () => {
+  const navigate = useNavigate();
   const { user, isController, isAdmin, isSuperAdmin } = useAuth();
   const { showToast } = useToast();
   
   const [orders, setOrders] = useState<MarmitaOrder[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [promoCodes, setPromoCodes] = useState<PromoCode[]>([]);
+  const [period, setPeriod] = useState<PeriodFilter>('month');
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   // Promo Form
   const [promoCode, setPromoCode] = useState('');
   const [promoType, setPromoType] = useState<'percentage' | 'fixed' | 'free_delivery'>('percentage');
   const [promoValue, setPromoValue] = useState('');
   const [submittingPromo, setSubmittingPromo] = useState(false);
-
-  // Time filter for controller
-  const [timeFilter, setTimeFilter] = useState<'hoje' | 'semana' | 'mes'>('mes');
 
   useEffect(() => {
     if (!user) return;
@@ -42,14 +65,104 @@ export const StatsPage: React.FC = () => {
     };
   }, [user, isAdmin, isSuperAdmin]);
 
+  // Filtragem de Pedidos por Período
+  const periodOrders = useMemo(() => {
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const sevenDaysAgo = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
+    return orders.filter((o) => {
+      if (o.status === 'cancelado') return false;
+      const orderTime = new Date(o.createdAt).getTime();
+      if (period === 'today') return orderTime >= todayStart;
+      if (period === '7days') return orderTime >= sevenDaysAgo;
+      if (period === 'month') return orderTime >= monthStart;
+      return true; // 'all'
+    });
+  }, [orders, period]);
+
+  // Métricas Consolidadas
   const metrics = useMemo(() => {
-    const totalSales = orders.reduce((sum, o) => sum + o.totalAmount, 0);
-    const totalCommission = orders.reduce((sum, o) => sum + o.commissionAmount, 0);
-    const totalDebt = orders.reduce((sum, o) => sum + o.debtAmount, 0);
-    const totalPaid = orders.reduce((sum, o) => sum + o.paidAmount, 0);
-    const totalDiscounts = orders.reduce((sum, o) => sum + o.discountAmount, 0);
-    const totalDeliveryFees = orders.reduce((sum, o) => sum + o.deliveryFee, 0);
-    const paidPct = totalSales > 0 ? Math.round((totalPaid / totalSales) * 100) : 0;
+    const totalSales = periodOrders.reduce((sum, o) => sum + o.totalAmount, 0);
+    const totalPaid = periodOrders.reduce(
+      (sum, o) => sum + (o.paymentConfirmed ? o.totalAmount : (o.paidAmount || 0)), 
+      0
+    );
+    const totalPending = periodOrders.reduce(
+      (sum, o) => sum + (!o.paymentConfirmed ? (o.debtAmount || o.totalAmount) : 0), 
+      0
+    );
+    const totalCreditFiado = periodOrders
+      .filter((o) => o.paymentMethod === 'fiado' && !o.paymentConfirmed)
+      .reduce((sum, o) => sum + (o.debtAmount || o.totalAmount), 0);
+
+    const overdueOrders = periodOrders.filter(
+      (o) => isCreditOverdue(o.creditDueDate, o.paymentConfirmed)
+    );
+    const totalOverdue = overdueOrders.reduce(
+      (sum, o) => sum + (o.debtAmount || o.totalAmount), 
+      0
+    );
+
+    const ticketMedio = periodOrders.length > 0 ? totalSales / periodOrders.length : 0;
+    const totalCommission = periodOrders.reduce((sum, o) => sum + o.commissionAmount, 0);
+    const totalDeliveryFees = periodOrders.reduce((sum, o) => sum + o.deliveryFee, 0);
+
+    // Discriminativo de Zonas
+    const zone1Fees = periodOrders
+      .filter((o) => (o.deliveryZone || '').includes('1'))
+      .reduce((sum, o) => sum + o.deliveryFee, 0);
+    const zone2Fees = periodOrders
+      .filter((o) => (o.deliveryZone || '').includes('2'))
+      .reduce((sum, o) => sum + o.deliveryFee, 0);
+    const zone3Fees = periodOrders
+      .filter((o) => (o.deliveryZone || '').includes('3'))
+      .reduce((sum, o) => sum + o.deliveryFee, 0);
+    const nightSurchargeFees = periodOrders
+      .filter((o) => o.isNightRate)
+      .reduce((sum, o) => sum + o.deliveryFee, 0);
+
+    // Modalidades
+    const deliveryOrders = periodOrders.filter((o) => o.deliveryMode === 'delivery');
+    const takeawayOrders = periodOrders.filter((o) => o.deliveryMode === 'takeaway');
+
+    // Métodos de Pagamento
+    const paymentMethodsSummary: Record<string, { count: number; total: number }> = {};
+    periodOrders.forEach((o) => {
+      const pm = o.paymentMethod || 'numerario';
+      if (!paymentMethodsSummary[pm]) {
+        paymentMethodsSummary[pm] = { count: 0, total: 0 };
+      }
+      paymentMethodsSummary[pm].count += 1;
+      paymentMethodsSummary[pm].total += o.totalAmount;
+    });
+
+    // Top Pratos
+    const dishCounts: Record<string, { name: string; quantity: number; revenue: number }> = {};
+    periodOrders.forEach((o) => {
+      o.items.forEach((it) => {
+        if (!dishCounts[it.name]) {
+          dishCounts[it.name] = { name: it.name, quantity: 0, revenue: 0 };
+        }
+        dishCounts[it.name].quantity += it.quantity;
+        dishCounts[it.name].revenue += it.subtotal;
+      });
+    });
+    const topDishes = Object.values(dishCounts).sort((a, b) => b.quantity - a.quantity).slice(0, 5);
+
+    // Desempenho por Vendedor (Controller)
+    const sellerSummary: Record<string, { name: string; ordersCount: number; sales: number; commission: number }> = {};
+    periodOrders.forEach((o) => {
+      const seller = o.controllerName || 'Venda Direta / Balcão';
+      if (!sellerSummary[seller]) {
+        sellerSummary[seller] = { name: seller, ordersCount: 0, sales: 0, commission: 0 };
+      }
+      sellerSummary[seller].ordersCount += 1;
+      sellerSummary[seller].sales += o.totalAmount;
+      sellerSummary[seller].commission += o.commissionAmount;
+    });
+    const sellers = Object.values(sellerSummary).sort((a, b) => b.sales - a.sales);
 
     const avgRating = reviews.length > 0 
       ? (reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length).toFixed(1)
@@ -57,50 +170,40 @@ export const StatsPage: React.FC = () => {
 
     return {
       totalSales,
-      totalCommission,
-      totalDebt,
       totalPaid,
-      totalDiscounts,
+      totalPending,
+      totalCreditFiado,
+      totalOverdue,
+      overdueCount: overdueOrders.length,
+      ticketMedio,
+      totalCommission,
       totalDeliveryFees,
-      paidPct,
+      zone1Fees,
+      zone2Fees,
+      zone3Fees,
+      nightSurchargeFees,
+      deliveryOrdersCount: deliveryOrders.length,
+      deliveryOrdersRevenue: deliveryOrders.reduce((s, o) => s + o.totalAmount, 0),
+      takeawayOrdersCount: takeawayOrders.length,
+      takeawayOrdersRevenue: takeawayOrders.reduce((s, o) => s + o.totalAmount, 0),
+      paymentMethodsSummary,
+      topDishes,
+      sellers,
       avgRating,
-      reviewsCount: reviews.length
+      reviewsCount: reviews.length,
+      ordersCount: periodOrders.length
     };
-  }, [orders, reviews]);
-
-  const controllerMetrics = useMemo(() => {
-    if (!isController) return null;
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    
-    const dayOfW = now.getDay() || 7;
-    const week = today - (dayOfW - 1) * 86400000;
-    const month = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
-
-    let filtered = orders;
-    if (timeFilter === 'hoje') {
-      filtered = orders.filter(o => new Date(o.createdAt).getTime() >= today);
-    } else if (timeFilter === 'semana') {
-      filtered = orders.filter(o => new Date(o.createdAt).getTime() >= week);
-    } else if (timeFilter === 'mes') {
-      filtered = orders.filter(o => new Date(o.createdAt).getTime() >= month);
-    }
-
-    const sales = filtered.reduce((sum, o) => sum + o.totalAmount, 0);
-    const com = filtered.reduce((sum, o) => sum + o.commissionAmount, 0);
-
-    return { sales, com, count: filtered.length };
-  }, [orders, isController, timeFilter]);
+  }, [periodOrders, reviews]);
 
   const exportCSV = () => {
-    const headers = ['Data', 'Código', 'Cliente', 'Estado', 'Modalidade', 'Pagamento', 'NIF', 'Total (€)', 'Itens'];
-    const rows = orders.filter(o => o.status === 'entregue').map(o => {
+    const headers = ['Data', 'Código', 'Cliente', 'Estado', 'Modalidade', 'Pagamento', 'Vencimento', 'NIF', 'Total (€)', 'Itens'];
+    const rows = periodOrders.map((o) => {
       const date = formatDateTimePt(o.createdAt).replace(',', '');
-      const itemsStr = o.items.map(i => `${i.quantity}x ${i.name}`).join('; ');
+      const itemsStr = o.items.map((i) => `${i.quantity}x ${i.name}`).join('; ');
       return [
-        date, o.orderCode, o.clientName, o.status, o.deliveryMode, o.paymentMethod, o.nif || '', 
+        date, o.orderCode, o.clientName, o.status, o.deliveryMode, o.paymentMethod, o.creditDueDate || '', o.nif || '', 
         o.totalAmount.toFixed(2), itemsStr
-      ].map(v => `"${v}"`).join(',');
+      ].map((v) => `"${v}"`).join(',');
     });
     
     const csvContent = [headers.join(','), ...rows].join('\n');
@@ -108,7 +211,7 @@ export const StatsPage: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `relatorio_encomendas_${new Date().toISOString().split('T')[0]}.csv`;
+    a.download = `relatorio_financeiro_${period}_${new Date().toISOString().split('T')[0]}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -144,85 +247,278 @@ export const StatsPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-dvh bg-slate-50 dark:bg-[#020617] pb-[calc(92px+env(safe-area-inset-bottom,0px))] transition-colors">
-      <AppHeader
-        title={isController ? "A Minha Operação" : "Visão Financeira & Operacional"}
-        subtitle="Métricas em tempo real"
-      />
+    <>
+      {isSettingsOpen && <SettingsModal onClose={() => setIsSettingsOpen(false)} />}
+      
+      <div className="min-h-dvh bg-slate-50 dark:bg-[#020617] pb-[calc(92px+env(safe-area-inset-bottom,0px))] transition-colors not-italic tabular-nums">
+        <AppHeader
+          title={isController ? "A Minha Operação" : "Visão Financeira & Operacional"}
+          subtitle="Métricas e inteligência em tempo real"
+          
+        />
 
-      <main className="mx-auto max-w-2xl space-y-4 px-4 pt-4">
-        
-        {/* Admin / Super Admin View */}
-        {(isAdmin || isSuperAdmin) && (
-          <>
-            <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs">
-                <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  <span>Faturação Bruta</span>
-                  <Wallet className="h-4 w-4 text-emerald-600 dark:text-emerald-500" />
-                </div>
-                <div className="tabular-nums mt-2 text-xl font-extrabold text-slate-900 dark:text-white">
-                  {formatEur(metrics.totalSales)}
+        <main className="mx-auto max-w-2xl space-y-4 px-4 pt-4">
+          
+          {/* Seletor de Período */}
+          <div className="flex rounded-2xl bg-slate-200/80 dark:bg-slate-800 p-1 gap-1">
+            {(['today', '7days', 'month', 'all'] as PeriodFilter[]).map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setPeriod(p)}
+                className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  period === p
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {p === 'today' ? 'Hoje' : p === '7days' ? '7 Dias' : p === 'month' ? 'Este Mês' : 'Todo o Histórico'}
+              </button>
+            ))}
+          </div>
+
+          {/* Alerta de Fiado / Pagamentos em Atraso */}
+          {metrics.overdueCount > 0 && (
+            <div 
+              onClick={() => navigate('/orders')}
+              className="rounded-2xl border-2 border-rose-500 bg-rose-50 dark:bg-rose-950/40 p-3.5 shadow-sm flex items-center justify-between cursor-pointer hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors"
+            >
+              <div className="flex items-center gap-2.5">
+                <AlertTriangle className="h-5 w-5 text-rose-600 shrink-0" />
+                <div>
+                  <h4 className="font-black text-rose-900 dark:text-rose-200 text-xs uppercase">
+                    {metrics.overdueCount} {metrics.overdueCount === 1 ? 'Pagamento a Crédito Vencido' : 'Pagamentos a Crédito Vencidos'}
+                  </h4>
+                  <p className="text-[11px] text-rose-700 dark:text-rose-300">
+                    Total em atraso: <strong>{formatEur(metrics.totalOverdue)}</strong> • Clique para rever
+                  </p>
                 </div>
               </div>
-              <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs">
-                <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  <span>Avaliações</span>
-                  <Star className="h-4 w-4 text-orange-500" />
+              <ArrowUpRight size={16} className="text-rose-600" />
+            </div>
+          )}
+
+          {/* 1. KPIs Primários (4 Blocos) */}
+          <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
+                <span>Faturação Bruta</span>
+                <Wallet className="h-4 w-4 text-emerald-600 dark:text-emerald-500" />
+              </div>
+              <div className="mt-2 text-xl font-extrabold text-slate-900 dark:text-white">
+                {formatEur(metrics.totalSales)}
+              </div>
+              <span className="text-[10px] text-slate-400 mt-0.5 block">{metrics.ordersCount} encomendas</span>
+            </div>
+
+            <div className="rounded-3xl border border-emerald-200 dark:border-emerald-800/80 bg-white dark:bg-slate-900 p-4 shadow-2xs">
+              <div className="flex items-center justify-between text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                <span>Total Recebido</span>
+                <TrendingUp className="h-4 w-4" />
+              </div>
+              <div className="mt-2 text-xl font-extrabold text-emerald-600 dark:text-emerald-400">
+                {formatEur(metrics.totalPaid)}
+              </div>
+              <span className="text-[10px] text-emerald-600/80 mt-0.5 block">
+                {metrics.totalSales > 0 ? Math.round((metrics.totalPaid / metrics.totalSales) * 100) : 0}% liquidado
+              </span>
+            </div>
+
+            <div className="rounded-3xl border border-rose-200 dark:border-rose-800/80 bg-white dark:bg-slate-900 p-4 shadow-2xs">
+              <div className="flex items-center justify-between text-xs font-semibold text-rose-600 dark:text-rose-400">
+                <span>Por Cobrar</span>
+                <Clock className="h-4 w-4" />
+              </div>
+              <div className="mt-2 text-xl font-extrabold text-rose-600 dark:text-rose-400">
+                {formatEur(metrics.totalPending)}
+              </div>
+              <span className="text-[10px] text-rose-500 mt-0.5 block">
+                Fiado: {formatEur(metrics.totalCreditFiado)}
+              </span>
+            </div>
+
+            <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
+                <span>Ticket Médio</span>
+                <Tag className="h-4 w-4 text-indigo-500" />
+              </div>
+              <div className="mt-2 text-xl font-extrabold text-indigo-600 dark:text-indigo-400">
+                {formatEur(metrics.ticketMedio)}
+              </div>
+              <span className="text-[10px] text-slate-400 mt-0.5 block">Por encomenda</span>
+            </div>
+          </section>
+
+          {/* 2. Taxas de Entrega & Comissões */}
+          <section className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                <Truck size={14} className="text-indigo-500" />
+                <span>Logística: Taxas de Entrega & Zonas</span>
+              </h3>
+              <span className="text-xs font-extrabold text-indigo-600 dark:text-indigo-400">
+                Total: {formatEur(metrics.totalDeliveryFees)}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-xs">
+              <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+                <span className="text-[10px] text-slate-400 font-bold block uppercase">Zona 1 (Local)</span>
+                <span className="font-extrabold text-slate-900 dark:text-white">{formatEur(metrics.zone1Fees)}</span>
+              </div>
+              <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+                <span className="text-[10px] text-slate-400 font-bold block uppercase">Zona 2 (Alargada)</span>
+                <span className="font-extrabold text-slate-900 dark:text-white">{formatEur(metrics.zone2Fees)}</span>
+              </div>
+              <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+                <span className="text-[10px] text-slate-400 font-bold block uppercase">Zona 3 (Extra)</span>
+                <span className="font-extrabold text-slate-900 dark:text-white">{formatEur(metrics.zone3Fees)}</span>
+              </div>
+              <div className="p-2.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
+                <span className="text-[10px] text-amber-700 dark:text-amber-400 font-bold block uppercase">Noturno (+50%)</span>
+                <span className="font-extrabold text-amber-800 dark:text-amber-300">{formatEur(metrics.nightSurchargeFees)}</span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+              <span className="text-slate-500">Comissões Totais a Vendedores:</span>
+              <span className="font-bold text-amber-600 dark:text-amber-400">{formatEur(metrics.totalCommission)}</span>
+            </div>
+          </section>
+
+          {/* 3. Modalidade & Métodos de Pagamento */}
+          <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* Modalidades */}
+            <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                Modalidade de Entrega
+              </h3>
+              <div className="space-y-2">
+                <div className="flex justify-between items-center p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 text-xs">
+                  <div>
+                    <span className="font-bold text-slate-900 dark:text-white block">Entrega ao Domicílio</span>
+                    <span className="text-[10px] text-slate-400">{metrics.deliveryOrdersCount} pedidos</span>
+                  </div>
+                  <span className="font-extrabold text-slate-900 dark:text-white">{formatEur(metrics.deliveryOrdersRevenue)}</span>
                 </div>
-                <div className="tabular-nums mt-2 text-xl font-extrabold text-slate-900 dark:text-white">
-                  {metrics.avgRating} <span className="text-[10px] text-slate-400">({metrics.reviewsCount})</span>
+                <div className="flex justify-between items-center p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 text-xs">
+                  <div>
+                    <span className="font-bold text-slate-900 dark:text-white block">Takeaway (Santo Amaro)</span>
+                    <span className="text-[10px] text-slate-400">{metrics.takeawayOrdersCount} pedidos</span>
+                  </div>
+                  <span className="font-extrabold text-slate-900 dark:text-white">{formatEur(metrics.takeawayOrdersRevenue)}</span>
                 </div>
               </div>
-              <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs">
-                <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  <span>Taxas Entrega</span>
-                  <Truck className="h-4 w-4 text-indigo-500" />
-                </div>
-                <div className="tabular-nums mt-2 text-xl font-extrabold text-indigo-600 dark:text-indigo-400">
-                  {formatEur(metrics.totalDeliveryFees)}
-                </div>
+            </div>
+
+            {/* Métodos de Pagamento */}
+            <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                Métodos de Pagamento
+              </h3>
+              <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                {Object.entries(metrics.paymentMethodsSummary).map(([pm, data]) => (
+                  <div key={pm} className="flex justify-between items-center text-xs p-1.5 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                    <span className="text-slate-700 dark:text-slate-300 font-medium capitalize">
+                      {formatPaymentMethodLabel(pm)} ({data.count})
+                    </span>
+                    <span className="font-bold text-slate-900 dark:text-white">{formatEur(data.total)}</span>
+                  </div>
+                ))}
               </div>
-              <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs">
-                <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  <span>Descontos</span>
-                  <Tag className="h-4 w-4 text-rose-500" />
-                </div>
-                <div className="tabular-nums mt-2 text-xl font-extrabold text-rose-600 dark:text-rose-400">
-                  {formatEur(metrics.totalDiscounts)}
-                </div>
+            </div>
+          </section>
+
+          {/* 4. Top Pratos Mais Vendidos */}
+          <section className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs space-y-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+              <UtensilsCrossed size={14} className="text-orange-500" />
+              <span>Top Pratos Mais Vendidos</span>
+            </h3>
+            {metrics.topDishes.length === 0 ? (
+              <p className="text-xs text-slate-400">Sem vendas registadas no período selecionado.</p>
+            ) : (
+              <div className="space-y-2">
+                {metrics.topDishes.map((dish, idx) => (
+                  <div key={dish.name} className="flex items-center justify-between text-xs p-2 rounded-2xl bg-slate-50 dark:bg-slate-800/50">
+                    <div className="flex items-center gap-2">
+                      <span className="w-5 h-5 rounded-full bg-orange-100 dark:bg-orange-950 text-orange-700 dark:text-orange-300 font-black text-[10px] flex items-center justify-center">
+                        {idx + 1}
+                      </span>
+                      <span className="font-bold text-slate-900 dark:text-white">{dish.name}</span>
+                    </div>
+                    <div className="text-right">
+                      <span className="font-extrabold text-slate-900 dark:text-white block">{dish.quantity} un.</span>
+                      <span className="text-[10px] font-mono text-slate-400">{formatEur(dish.revenue)}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* 5. Desempenho por Vendedor */}
+          {!isController && (
+            <section className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                <Users size={14} className="text-blue-500" />
+                <span>Desempenho por Vendedor / Origem</span>
+              </h3>
+              <div className="space-y-2">
+                {metrics.sellers.map((s) => (
+                  <div key={s.name} className="flex items-center justify-between p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 text-xs">
+                    <div>
+                      <span className="font-bold text-slate-900 dark:text-white block">{s.name}</span>
+                      <span className="text-[10px] text-slate-400">{s.ordersCount} encomendas realizadas</span>
+                    </div>
+                    <div className="text-right">
+                      <span className="font-black text-slate-900 dark:text-white block">{formatEur(s.sales)}</span>
+                      {s.commission > 0 && (
+                        <span className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold">
+                          Comissão: {formatEur(s.commission)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
             </section>
+          )}
 
-            <section className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">Exportar Dados</h3>
-                <button
-                  onClick={exportCSV}
-                  className="flex items-center gap-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-4 py-2 text-xs font-bold transition hover:bg-slate-800 dark:hover:bg-white"
-                >
-                  <Download className="h-3.5 w-3.5" /> Exportar CSV
-                </button>
-              </div>
-              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Exporta os pedidos com estado "Entregue" num formato compatível com Excel e Google Sheets, incluindo informação de NIF para faturação.</p>
-            </section>
+          {/* 6. Exportar Dados CSV */}
+          <section className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs flex items-center justify-between">
+            <div>
+              <h3 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">Relatório Financeiro</h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">Exportar tabela com detalhes fiscais e métodos.</p>
+            </div>
+            <button
+              onClick={exportCSV}
+              className="flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-3.5 py-2 text-xs font-bold transition hover:bg-slate-800 dark:hover:bg-white cursor-pointer"
+            >
+              <Download size={14} /> Exportar CSV
+            </button>
+          </section>
 
-            <section className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider mb-4">Gestão de Códigos Promocionais</h3>
+          {/* 7. Gestão de Promoções (Admin Only) */}
+          {(isAdmin || isSuperAdmin) && (
+            <section className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs space-y-3">
+              <h3 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+                Gestão de Códigos Promocionais
+              </h3>
               
-              <form onSubmit={handleAddPromo} className="grid grid-cols-1 sm:grid-cols-4 gap-2 mb-4">
+              <form onSubmit={handleAddPromo} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
                 <input
                   type="text"
                   required
                   value={promoCode}
                   onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
-                  placeholder="CÓDIGO (ex: MARMITA10)"
-                  className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs uppercase text-slate-900 dark:text-white outline-none focus:border-orange-500 sm:col-span-2"
+                  placeholder="CÓDIGO (ex: PROMO10)"
+                  className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs uppercase text-slate-900 dark:text-white outline-none focus:border-orange-500 sm:col-span-2 font-mono font-bold"
                 />
                 <select
                   value={promoType}
                   onChange={(e) => setPromoType(e.target.value as any)}
-                  className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white outline-none focus:border-orange-500"
+                  className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white outline-none focus:border-orange-500 font-medium"
                 >
                   <option value="percentage">% Desconto</option>
                   <option value="fixed">€ Fixo</option>
@@ -242,84 +538,37 @@ export const StatsPage: React.FC = () => {
                   <button
                     type="submit"
                     disabled={submittingPromo}
-                    className="shrink-0 flex items-center justify-center w-9 h-9 rounded-xl bg-orange-600 text-white disabled:opacity-50"
+                    className="shrink-0 flex items-center justify-center w-9 h-9 rounded-xl bg-orange-600 text-white disabled:opacity-50 cursor-pointer"
                   >
-                    <PlusCircle className="h-4 w-4" />
+                    <PlusCircle size={16} />
                   </button>
                 </div>
               </form>
 
-              <div className="space-y-2">
-                {promoCodes.length === 0 ? (
-                  <div className="text-center text-xs text-slate-500 dark:text-slate-400 py-4">Nenhum código ativo.</div>
-                ) : (
-                  promoCodes.map((promo) => (
-                    <div key={promo.id} className="flex items-center justify-between rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-2.5">
+              {promoCodes.length > 0 && (
+                <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  {promoCodes.map((p) => (
+                    <div key={p.id} className="flex justify-between items-center text-xs p-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/40">
+                      <span className="font-mono font-bold text-slate-900 dark:text-white">{p.code}</span>
                       <div className="flex items-center gap-2">
-                        <Tag className="h-4 w-4 text-emerald-500" />
-                        <span className="text-sm font-bold text-slate-900 dark:text-white">{promo.code}</span>
-                        <span className="text-[10px] font-semibold rounded-md bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-400 px-1.5 py-0.5">
-                          {promo.type === 'percentage' ? `${promo.value}%` : promo.type === 'fixed' ? `${promo.value}€` : 'Entrega Grátis'}
+                        <span className="text-slate-500 text-[11px]">
+                          {p.type === 'percentage' ? `${p.value}%` : p.type === 'fixed' ? `${p.value} €` : 'Grátis'}
                         </span>
+                        <button
+                          onClick={() => handleDeletePromo(p.id)}
+                          className="text-slate-400 hover:text-rose-500 cursor-pointer"
+                        >
+                          <Trash2 size={13} />
+                        </button>
                       </div>
-                      <button
-                        onClick={() => handleDeletePromo(promo.id)}
-                        className="p-1.5 text-slate-400 hover:text-rose-500 transition-colors"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
                     </div>
-                  ))
-                )}
-              </div>
+                  ))}
+                </div>
+              )}
             </section>
-          </>
-        )}
-
-        {/* Controller View */}
-        {isController && controllerMetrics && (
-          <section className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xs">
-            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-900 dark:text-white mb-4 flex items-center gap-2">
-              <TrendingUp className="h-5 w-5 text-orange-600" />
-              As Minhas Comissões ({user?.commissionRate}%)
-            </h3>
-
-            <div className="flex gap-2 mb-6 bg-slate-50 dark:bg-slate-800 p-1 rounded-xl">
-              <button
-                onClick={() => setTimeFilter('hoje')}
-                className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-colors ${timeFilter === 'hoje' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}
-              >
-                Hoje
-              </button>
-              <button
-                onClick={() => setTimeFilter('semana')}
-                className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-colors ${timeFilter === 'semana' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}
-              >
-                Esta Semana
-              </button>
-              <button
-                onClick={() => setTimeFilter('mes')}
-                className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-colors ${timeFilter === 'mes' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'}`}
-              >
-                Este Mês
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="rounded-2xl border border-slate-100 dark:border-slate-800/50 bg-slate-50 dark:bg-slate-800/20 p-4">
-                <p className="text-[11px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">Total Faturado</p>
-                <p className="mt-1 text-2xl font-black text-slate-900 dark:text-white tabular-nums">{formatEur(controllerMetrics.sales)}</p>
-                <p className="mt-1 text-[10px] font-medium text-slate-400">{controllerMetrics.count} pedidos validados</p>
-              </div>
-              <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50 dark:bg-emerald-900/20 p-4">
-                <p className="text-[11px] font-bold uppercase tracking-widest text-emerald-800 dark:text-emerald-400">Comissão Ganha</p>
-                <p className="mt-1 text-2xl font-black text-emerald-700 dark:text-emerald-500 tabular-nums">{formatEur(controllerMetrics.com)}</p>
-                <p className="mt-1 text-[10px] font-medium text-emerald-600/70 dark:text-emerald-400/70">A liquidar no fecho</p>
-              </div>
-            </div>
-          </section>
-        )}
-      </main>
-    </div>
+          )}
+        </main>
+      </div>
+    </>
   );
 };

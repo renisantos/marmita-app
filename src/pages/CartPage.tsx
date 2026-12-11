@@ -20,7 +20,9 @@ import {
   MapPin,
   FileText,
   AlertTriangle,
-  Moon
+  Moon,
+  Calendar,
+  HandCoins
 } from 'lucide-react';
 import { AppHeader } from '../components/AppHeader';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -64,6 +66,8 @@ export const CartPage: React.FC = () => {
     removePromoCode,
     paymentMethod,
     setPaymentMethod,
+    creditDueDate,
+    setCreditDueDate,
     nif,
     setNif,
     settings,
@@ -525,7 +529,7 @@ export const CartPage: React.FC = () => {
                   <CreditCard className="h-3.5 w-3.5 text-orange-600 dark:text-orange-500" />
                   <span>Método de Pagamento *</span>
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => setPaymentMethod('mbway')}
@@ -554,7 +558,34 @@ export const CartPage: React.FC = () => {
                   >
                     <CreditCard className="h-4 w-4" /> Cartão
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('fiado')}
+                    className={`col-span-2 sm:col-span-1 flex items-center justify-center gap-2 rounded-xl border p-2.5 text-xs font-bold transition-colors ${paymentMethod === 'fiado' ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300' : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'}`}
+                  >
+                    <HandCoins className="h-4 w-4 text-amber-600" /> "Fiado" (Crédito)
+                  </button>
                 </div>
+
+                {paymentMethod === 'fiado' && (
+                  <div className="mt-3 rounded-2xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/30 p-3.5 space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-200">
+                      <Calendar className="h-4 w-4 text-amber-600" />
+                      <span>Data de Vencimento / Pagamento Previsto *</span>
+                    </div>
+                    <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-snug">
+                      O pedido a crédito requer validação por um responsável e a indicação da data limite acordada para liquidação.
+                    </p>
+                    <input
+                      type="date"
+                      required
+                      min={new Date().toISOString().split('T')[0]}
+                      value={creditDueDate}
+                      onChange={(e) => setCreditDueDate(e.target.value)}
+                      className="w-full rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-amber-500"
+                    />
+                  </div>
+                )}
               </div>
               
               <div>

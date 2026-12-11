@@ -599,3 +599,5 @@ export function calculateDeliveryZone(
     detectedLocality: matchedLocality?.name,
   };
 }
+
+export const calculateDeliveryFee = calculateDeliveryZone;
