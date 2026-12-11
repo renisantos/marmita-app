@@ -218,6 +218,7 @@ export const EditOrderModal: React.FC<Props> = ({ order, onClose, onSaved }) => 
         assignedControllerName: controllerName,
         controllerCommissionRate: commissionRate,
         commissionAmount,
+        clientId: order.clientId || undefined,
       };
 
       await updateFullOrder(order.id, patch, user);

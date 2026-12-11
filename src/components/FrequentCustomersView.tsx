@@ -6,11 +6,14 @@ import {
   buildCustomerDocId,
   subscribeFrequentCustomersDocs,
   type FrequentCustomer,
+  areSameCustomer,
 } from '../utils/frequentCustomers';
 import { sanitizeFirestoreData } from '../utils/firestoreSanitize';
 import { ensureActiveFirestoreSession } from '../services/sessionAuth';
-import { Search, Phone, MapPin, Edit2, ShoppingBag, X, UserPlus, HandCoins, AlertTriangle } from 'lucide-react';
-import { formatEur } from '../utils/format';
+import { Search, Phone, MapPin, Edit2, ShoppingBag, X, UserPlus, HandCoins, AlertTriangle, History, CheckCircle2, FileText, Check, Truck } from 'lucide-react';
+import { formatEur, formatDateTimePt, isOrderSettled, isOrderOpenCredit, isCreditOverdue, ORDER_STATUS_META } from '../utils/format';
+import { OrderReceiptModal } from './OrderReceiptModal';
+import { settleCreditOrder } from '../services/dataService';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { subscribeOrders } from '../services/dataService';
@@ -31,6 +34,9 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
   const [creditFilter, setCreditFilter] = useState<'all' | 'with_credit'>('all');
   const [editingCustomer, setEditingCustomer] = useState<FrequentCustomer | null>(null);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
+  const [selectedHistoryCustomer, setSelectedHistoryCustomer] = useState<FrequentCustomer | null>(null);
+  const [receiptOrder, setReceiptOrder] = useState<MarmitaOrder | null>(null);
+  const [settlingOrderId, setSettlingOrderId] = useState<string | null>(null);
 
   // New Customer Form State
   const [newName, setNewName] = useState('');
@@ -64,6 +70,31 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
   const totalOpenCreditAcrossCustomers = useMemo(() => {
     return customers.reduce((sum, c) => sum + Number(c.openCreditAmount || 0), 0);
   }, [customers]);
+
+  const selectedCustomerOrders = useMemo(() => {
+    if (!selectedHistoryCustomer) return [];
+    return effectiveOrders
+      .filter((o) => areSameCustomer(selectedHistoryCustomer, o))
+      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+  }, [selectedHistoryCustomer, effectiveOrders]);
+
+  const handleSettleHistoryOrder = async (order: MarmitaOrder) => {
+    if (!user) return;
+    if (!window.confirm(`Confirmar liquidação do pedido #${order.orderCode} (${formatEur(order.totalAmount)})?`)) {
+      return;
+    }
+    setSettlingOrderId(order.id);
+    try {
+      await settleCreditOrder(order, user);
+      showToast(`Pedido #${order.orderCode} liquidado com sucesso!`, 'success');
+    } catch (err) {
+      console.error('[FrequentCustomersView] Erro ao liquidar pedido do histórico:', err);
+      const msg = err instanceof Error ? err.message : 'Erro ao liquidar pagamento.';
+      showToast(msg, 'error');
+    } finally {
+      setSettlingOrderId(null);
+    }
+  };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -246,9 +277,15 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
                     <span className="font-extrabold text-sm text-slate-900 dark:text-white truncate">
                       {c.name}
                     </span>
-                    <span className="text-[10px] bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded-full font-bold shrink-0 tabular-nums">
-                      {c.ordersCount} {c.ordersCount === 1 ? 'pedido' : 'pedidos'}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedHistoryCustomer(c)}
+                      className="text-[10px] bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/70 dark:hover:bg-indigo-900/80 text-indigo-700 dark:text-indigo-300 px-2.5 py-0.5 rounded-full font-bold shrink-0 tabular-nums flex items-center gap-1 cursor-pointer transition-colors"
+                      title="Ver Histórico de Pedidos"
+                    >
+                      <History size={11} />
+                      <span>{c.ordersCount} {c.ordersCount === 1 ? 'pedido' : 'pedidos'}</span>
+                    </button>
                   </div>
                   <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums">
                     <Phone size={12} className="text-slate-400" />
@@ -309,20 +346,35 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
                   </div>
                 </div>
 
-                <div className="flex gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <div className="flex gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedHistoryCustomer(c)}
+                    className="flex-1 py-1.5 px-2 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    title="Ver Histórico Completo de Pedidos"
+                  >
+                    <History size={12} />
+                    <span>Histórico</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => setEditingCustomer(c)}
-                    className="flex-1 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                    className="py-1.5 px-2.5 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                    title="Editar Ficha"
                   >
-                    <Edit2 size={12} /> Editar
+                    <Edit2 size={12} />
+                    <span>Editar</span>
                   </button>
+
                   <button
                     type="button"
                     onClick={() => onSelectCustomerForOrder(c)}
-                    className="flex-1 py-1.5 text-xs font-extrabold text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl flex items-center justify-center gap-1 shadow-xs transition-colors cursor-pointer"
+                    className="flex-1 py-1.5 px-2 text-xs font-extrabold text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl flex items-center justify-center gap-1 shadow-xs transition-colors cursor-pointer"
+                    title="Criar Novo Pedido para este Cliente"
                   >
-                    <ShoppingBag size={12} /> + Pedido
+                    <ShoppingBag size={12} />
+                    <span>+ Pedido</span>
                   </button>
                 </div>
               </div>
@@ -483,6 +535,166 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
             </form>
           </div>
         </div>
+      )}
+      {/* Modal de Histórico de Pedidos do Cliente */}
+      {selectedHistoryCustomer && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200 not-italic">
+          <div className="w-full max-w-xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90vh] flex flex-col not-italic">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3 shrink-0">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2 truncate">
+                    <History size={18} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span>{selectedHistoryCustomer.name}</span>
+                  </h3>
+                  <span className="text-[10px] bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded-full font-bold tabular-nums">
+                    {selectedCustomerOrders.length} {selectedCustomerOrders.length === 1 ? 'pedido registado' : 'pedidos registados'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Total Gasto Consolidado: <strong className="text-emerald-600 dark:text-emerald-400 tabular-nums">{formatEur(selectedHistoryCustomer.totalSpent || 0)}</strong>
+                  {selectedHistoryCustomer.phone ? ` • Tel: ${selectedHistoryCustomer.phone}` : ' • Sem telefone'}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSelectedHistoryCustomer(null)}
+                className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer shrink-0"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Alerta de Crédito em Aberto */}
+            {Number(selectedHistoryCustomer.openCreditAmount || 0) > 0 && (
+              <div className="shrink-0 flex items-center justify-between rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 p-3 text-xs text-amber-900 dark:text-amber-200">
+                <div className="flex items-center gap-2 font-bold">
+                  <HandCoins size={16} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>
+                    Saldo a Crédito ("Fiado") em Aberto
+                    {selectedHistoryCustomer.openCreditOrdersCount ? ` • ${selectedHistoryCustomer.openCreditOrdersCount} pendentes` : ''}
+                  </span>
+                </div>
+                <strong className="text-sm font-extrabold tabular-nums">
+                  {formatEur(selectedHistoryCustomer.openCreditAmount || 0)}
+                </strong>
+              </div>
+            )}
+
+            {/* Lista de Encomendas do Cliente */}
+            <div className="overflow-y-auto space-y-2.5 flex-1 pr-1">
+              {selectedCustomerOrders.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-400 dark:text-slate-500 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
+                  Nenhum pedido encontrado no histórico deste cliente.
+                </div>
+              ) : (
+                selectedCustomerOrders.map((ord) => {
+                  const rawStatus = String(ord.status || 'recebido').toLowerCase().trim();
+                  const meta = ORDER_STATUS_META[rawStatus as keyof typeof ORDER_STATUS_META] ?? ORDER_STATUS_META['recebido'];
+                  const settled = isOrderSettled(ord);
+                  const isCredit = isOrderOpenCredit(ord);
+                  const isOverdue = isCredit && isCreditOverdue(ord.creditDueDate, false);
+
+                  return (
+                    <div
+                      key={ord.id}
+                      className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 p-3.5 space-y-2 transition-all hover:bg-slate-50 dark:hover:bg-slate-800/70"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono tabular-nums text-xs font-black text-slate-900 dark:text-white">
+                              #{ord.orderCode}
+                            </span>
+
+                            {/* Estado Operacional */}
+                            <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.2 text-[10px] font-bold ${meta.badgeClass}`}>
+                              <span className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`} />
+                              {meta.label}
+                            </span>
+
+                            {/* Estado de Pagamento */}
+                            {settled ? (
+                              <span className="px-2 py-0.2 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/60 dark:border-emerald-800/60 inline-flex items-center gap-1">
+                                <CheckCircle2 size={10} /> Pago
+                              </span>
+                            ) : isCredit ? (
+                              <span className={`px-2 py-0.2 rounded-full text-[10px] font-bold border inline-flex items-center gap-1 ${
+                                isOverdue
+                                  ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-800'
+                                  : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800'
+                              }`}>
+                                <HandCoins size={10} /> Crédito ("Fiado"){isOverdue ? ' • Vencido' : ''}
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.2 rounded-full text-[10px] font-bold bg-orange-50 dark:bg-orange-950/40 text-orange-800 dark:text-orange-200 border border-orange-200 dark:border-orange-800">
+                                Em Aberto
+                              </span>
+                            )}
+
+                            {/* Modalidade */}
+                            <span className="text-[10px] font-medium text-slate-400 inline-flex items-center gap-1">
+                              {ord.deliveryMode === 'delivery' ? <Truck size={10} /> : <ShoppingBag size={10} />}
+                              {ord.deliveryMode === 'delivery' ? 'Entrega' : 'Takeaway'}
+                            </span>
+                          </div>
+
+                          <p className="tabular-nums text-[11px] text-slate-400 mt-1">
+                            {formatDateTimePt(ord.createdAt)}
+                          </p>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <span className="font-extrabold text-sm tabular-nums text-slate-900 dark:text-white">
+                            {formatEur(ord.totalAmount)}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Resumo de Itens */}
+                      <p className="text-xs text-slate-600 dark:text-slate-300 font-medium truncate">
+                        {ord.items.map((it) => `${it.quantity}x ${it.name}`).join(' • ')}
+                      </p>
+
+                      {/* Botões do Pedido */}
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-700/60">
+                        <button
+                          type="button"
+                          onClick={() => setReceiptOrder(ord)}
+                          className="py-1 px-2.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold border border-slate-200 dark:border-slate-700 flex items-center gap-1 transition-colors cursor-pointer"
+                        >
+                          <FileText size={11} />
+                          <span>Recibo & Detalhes</span>
+                        </button>
+
+                        {!settled && (
+                          <button
+                            type="button"
+                            disabled={settlingOrderId === ord.id}
+                            onClick={() => handleSettleHistoryOrder(ord)}
+                            className="py-1 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50"
+                          >
+                            <Check size={11} />
+                            <span>Liquidar</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Recibo Isolado do Histórico */}
+      {receiptOrder && (
+        <OrderReceiptModal
+          order={receiptOrder}
+          onClose={() => setReceiptOrder(null)}
+        />
       )}
     </div>
   );

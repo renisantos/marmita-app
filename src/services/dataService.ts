@@ -1678,19 +1678,37 @@ export async function updateFullOrder(
     updatedAt: now,
   };
 
+  let mergedOrderForCustomer: Partial<MarmitaOrder> = { ...fullPatch, id: orderId };
+
   if (isFirebaseConfigured && db) {
     if (!orderId) throw new Error('Identificador da encomenda não encontrado.');
     await ensureActiveFirestoreSession(editor);
-    await updateDoc(doc(db, 'orders', orderId), sanitizeFirestoreData(fullPatch));
+    const orderRef = doc(db, 'orders', orderId);
+    const existingSnap = await getDoc(orderRef).catch(() => null);
+    if (existingSnap && existingSnap.exists()) {
+      mergedOrderForCustomer = {
+        ...(existingSnap.data() as MarmitaOrder),
+        ...fullPatch,
+        id: orderId,
+      };
+    }
+    await updateDoc(orderRef, sanitizeFirestoreData(fullPatch));
   } else {
     ensureLocalSeeded();
     const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
+    const existing = current.find((o) => o.id === orderId);
+    if (existing) {
+      mergedOrderForCustomer = { ...existing, ...fullPatch, id: orderId };
+    }
     const updated = current.map((o) => (o.id === orderId ? { ...o, ...fullPatch } : o));
     writeJson(LS_KEYS.orders, updated);
   }
 
-  if (isFiado || fullPatch.clientPhone) {
-    await upsertFrequentCustomerFromOrder(fullPatch, { incrementStats: false }).catch(() => undefined);
+  if (isFiado || mergedOrderForCustomer.clientPhone || mergedOrderForCustomer.clientName) {
+    await upsertFrequentCustomerFromOrder(mergedOrderForCustomer, {
+      incrementStats: false,
+      actor: editor,
+    }).catch(() => undefined);
   }
 }
 
@@ -1704,12 +1722,13 @@ export async function revertOrderPayment(
   const userName = user.name?.trim() || user.accessKey || 'Controller';
 
   const isFiado = newPaymentMethod === 'fiado';
+  const totalVal = Math.max(0, Number(order.totalAmount || 0));
   const patch: Partial<MarmitaOrder> = {
     paymentConfirmed: false,
     paymentStatus: 'pending',
     isPaid: false,
     paidAmount: 0,
-    debtAmount: order.totalAmount,
+    debtAmount: totalVal,
     paidAt: null,
     settledAt: null,
     settledBy: null,
@@ -1720,6 +1739,11 @@ export async function revertOrderPayment(
     creditDueDate: isFiado ? (creditDueDate || null) : null,
     updatedBy: userName,
     updatedAt: now,
+  };
+
+  const mergedOrder: MarmitaOrder = {
+    ...order,
+    ...patch,
   };
 
   if (isFirebaseConfigured && db) {
@@ -1733,9 +1757,10 @@ export async function revertOrderPayment(
     writeJson(LS_KEYS.orders, updated);
   }
 
-  if (isFiado) {
-    await upsertFrequentCustomerFromOrder({ ...order, ...patch }, { incrementStats: false }).catch(() => undefined);
-  }
+  await upsertFrequentCustomerFromOrder(mergedOrder, {
+    incrementStats: false,
+    actor: user,
+  }).catch(() => undefined);
 }
 
 export async function updateCreditDueDate(
