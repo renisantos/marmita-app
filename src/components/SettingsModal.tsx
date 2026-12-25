@@ -59,6 +59,8 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const { showToast } = useToast();
 
   const [activeTab, setActiveTab] = useState<'general' | 'keys' | 'backup'>('general');
+  const [openZoneIdx, setOpenZoneIdx] = useState<number | null>(0);
+  const [showBaseOrigin, setShowBaseOrigin] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -543,7 +545,8 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
                   Aparência Visual
                 </h3>
-                <div className="grid grid-cols-3 gap-3">
+                {Boolean(settings.nightSurchargeEnabled ?? true) && (
+<div className="grid grid-cols-3 gap-3">
                   <button
                     type="button"
                     onClick={() => setTheme('light')}
@@ -594,7 +597,12 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   </div>
 
                   {/* Edição do Ponto de Partida Base / Localização Takeaway */}
-                  <div className="rounded-2xl border border-orange-200 dark:border-orange-900/60 bg-orange-50/50 dark:bg-orange-950/20 p-3.5 space-y-2">
+                  <div className="rounded-xl border border-orange-200/80 dark:border-orange-900/60 bg-orange-50/40 dark:bg-orange-950/20 px-3 py-2">
+  <div className="flex items-center justify-between gap-2">
+    <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 truncate">Base: {settings.baseOriginLocation || "Santo Amaro, Oeiras"}</span>
+    <button type="button" onClick={() => setShowBaseOrigin((v) => !v)} className="text-[11px] font-bold text-orange-700 dark:text-orange-300 shrink-0 cursor-pointer">{showBaseOrigin ? "Fechar" : "Editar"}</button>
+  </div>
+  {showBaseOrigin && (<div className="mt-2">
                     <div className="flex items-center justify-between">
                       <label className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                         <MapPin size={13} className="text-orange-600 dark:text-orange-400" />
@@ -687,6 +695,8 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                             />
                           </div>
                         </div>
+)}</div>)}
+</div>
                       </div>
 
                       {/* Zona 2 */}
@@ -884,7 +894,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                       </div>
 
                       {/* Entrega Grátis & Janelas */}
-                      <div>
+                      <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2">
                         <div className="flex items-center justify-between mb-1">
                           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                             Valor para Entrega Grátis (€)
