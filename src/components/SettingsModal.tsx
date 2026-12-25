@@ -952,7 +952,6 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                           Formato: HH:MM - HH:MM.
                         </p>
                       </div>
-                          )}
                   </div>
                     </div>
                   </section>
