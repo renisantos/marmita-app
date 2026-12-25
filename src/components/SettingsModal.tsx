@@ -1,3 +1,4 @@
+import { AppManualsModal, ManualRole } from './AppManualsModal';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
@@ -62,6 +63,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const [saving, setSaving] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isDirty, setIsDirty] = useState(false);
+  const [showManuals, setShowManuals] = useState(false);
   const [timeWindowsInput, setTimeWindowsInput] = useState('');
 
   const [settings, setSettings] = useState<EcommerceSettings>(DEFAULT_ECOMMERCE_SETTINGS);
@@ -465,8 +467,9 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   }, [users]);
 
   return (
+    <>
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 shadow-xl overflow-hidden flex flex-col max-h-[85dvh]">
         {/* Header Modal */}
         <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 p-4">
           <div className="flex items-center gap-2">
@@ -476,12 +479,21 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
               <span>{settings.baseOriginLocation || 'Santo Amaro, Oeiras'}</span>
             </span>
           </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowManuals(true)}
+              className="px-3 py-1.5 rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs font-bold hover:bg-amber-500/25 transition-colors cursor-pointer"
+            >
+              Manuais
+            </button>
           <button
             onClick={handleSafeClose}
             className="rounded-full p-2 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
+          </div>
         </div>
 
         {/* Tab Selector */}
@@ -523,7 +535,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
           </div>
         )}
 
-        <div className="overflow-y-auto p-5 space-y-7 flex-1">
+        <div className="overflow-y-auto p-3.5 space-y-7 flex-1">
           {activeTab === 'general' && (
             <>
               {/* Seção Tema */}
@@ -573,7 +585,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
 
               {/* Configurações Admin (Logística de Entregas por Zona) */}
               {canEditSettings && (
-                <section className="space-y-4">
+                <section className="space-y-2.5">
                   <div className="flex items-center gap-2">
                     <Truck className="h-4 w-4 text-orange-600 dark:text-orange-400" />
                     <h3 className="text-sm font-bold uppercase tracking-wider text-slate-900 dark:text-white">
@@ -617,7 +629,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                       <Loader2 className="animate-spin text-slate-400 h-6 w-6" />
                     </div>
                   ) : (
-                    <div className="space-y-4">
+                    <div className="space-y-2.5">
                       {/* Zona 1 */}
                       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 p-3.5 space-y-2">
                         <div className="flex items-center justify-between">
@@ -899,7 +911,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                             });
                             setIsDirty(true);
                           }}
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-white outline-none focus:border-orange-500 transition-colors"
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-1.5 text-sm font-medium text-slate-900 dark:text-white outline-none focus:border-orange-500 transition-colors"
                         />
                         <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
                           Defina como 0 para desativar a oferta de portes em todas as encomendas.
@@ -917,7 +929,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                             setIsDirty(true);
                           }}
                           placeholder="12:00 - 15:00, 19:30 - 22:30, 00:00 - 03:00"
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-900 dark:text-white outline-none focus:border-orange-500 transition-colors"
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-1.5 text-sm font-medium text-slate-900 dark:text-white outline-none focus:border-orange-500 transition-colors"
                         />
                         <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
                           Validadas rigorosamente no formato 'HH:MM - HH:MM'.
@@ -931,7 +943,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
           )}
 
           {activeTab === 'keys' && canEditSettings && (
-            <section className="space-y-6">
+            <section className="space-y-3.5">
               {/* Formulário de Criação Rápida */}
               <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
                 <h3 className="text-sm font-bold uppercase tracking-wider text-slate-900 dark:text-white mb-3">
@@ -993,7 +1005,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   <button
                     type="submit"
                     disabled={submittingKey}
-                    className="w-full mt-2 bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs py-2.5 rounded-xl transition-colors disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5"
+                    className="w-full mt-2 bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs py-1.5 rounded-xl transition-colors disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5"
                   >
                     <KeyRound size={14} />
                     <span>Criar Chave</span>
@@ -1136,7 +1148,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
 
           {/* Aba Dados & Backup */}
           {activeTab === 'backup' && canEditSettings && (
-            <section className="space-y-6 not-italic">
+            <section className="space-y-3.5 not-italic">
               {/* Card 1: Exportar Cópia de Segurança */}
               <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
                 <div className="flex items-start gap-3">
@@ -1158,7 +1170,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                     type="button"
                     onClick={handleExportBackup}
                     disabled={isExporting}
-                    className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
+                    className="w-full flex items-center justify-center gap-2 px-4 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
                   >
                     {isExporting ? <Loader2 size={14} className="animate-spin" /> : <HardDrive size={14} />}
                     <span>{isExporting ? 'A Gerar Cópia...' : 'Descarregar Backup (.json)'}</span>
@@ -1308,7 +1320,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                         type="button"
                         onClick={restoreMode === 'replace' ? () => setShowRestoreConfirmModal(true) : handleExecuteRestore}
                         disabled={isRestoring}
-                        className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
+                        className="w-full flex items-center justify-center gap-2 px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
                       >
                         {isRestoring ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
                         <span>{isRestoring ? 'A Restaurar Dados...' : `Executar Restauro (${restoreMode === 'merge' ? 'Mesclar' : 'Substituir'})`}</span>
@@ -1341,7 +1353,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                       setWipeConfirmText('');
                       setShowWipeConfirmModal(true);
                     }}
-                    className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
+                    className="w-full flex items-center justify-center gap-2 px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
                   >
                     <Trash2 size={14} />
                     <span>Apagar Dados da Aplicação...</span>
@@ -1358,7 +1370,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
             <button
               onClick={handleSave}
               disabled={saving}
-              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-orange-600 hover:bg-orange-500 px-4 py-3.5 text-sm font-bold text-white shadow-sm transition active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-orange-600 hover:bg-orange-500 px-4 py-1.5.5 text-sm font-bold text-white shadow-sm transition active:scale-[0.98] disabled:opacity-50 cursor-pointer"
             >
               {saving ? <Loader2 className="h-5 w-5 animate-spin" /> : <Save className="h-5 w-5" />}
               <span>{saving ? 'A Guardar...' : 'Guardar Definições de Zonas'}</span>
@@ -1370,7 +1382,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
       {/* Modal de Edição de Chave Existente (Super Admin) */}
       {editingUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200 not-italic">
-          <div className="w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 shadow-2xl space-y-2.5 max-h-[85dvh] overflow-y-auto">
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
@@ -1414,7 +1426,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
               </div>
             )}
 
-            <form onSubmit={handleSaveEditKey} className="space-y-4">
+            <form onSubmit={handleSaveEditKey} className="space-y-2.5">
               {/* Nome */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -1426,7 +1438,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   value={editName}
                   onChange={(e) => setEditName(e.target.value)}
                   placeholder="Ex.: Pedro Romão, Balcão 1, Cozinha Central"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
 
@@ -1439,7 +1451,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   value={editRole}
                   onChange={(e) => setEditRole(e.target.value as UserRole)}
                   disabled={editingUser.id === "super_admin_root"}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
+                  className="w-full px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
                 >
                   <option value="super_admin">Super Admin (Acesso e Configuração Global)</option>
                   <option value="admin">Admin (Gestão de Vendas, Ementa e Encomendas)</option>
@@ -1451,7 +1463,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   <option value="user">Cliente Final</option>
                 </select>
                 {editingUser.id === "super_admin_root" && (
-                  <p className="text-[11px] text-slate-400 mt-1">
+                  <p className="text-[11px] text-slate-400 mt-1 line-clamp-1">
                     O utilizador raiz do sistema mantém obrigatoriamente o papel de Super Admin.
                   </p>
                 )}
@@ -1478,7 +1490,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   value={editKey}
                   onChange={(e) => setEditKey(e.target.value)}
                   placeholder="Ex.: Marmita10203 ou Admin781182"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 font-mono text-xs font-bold tracking-wider text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 font-mono text-xs font-bold tracking-wider text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
                 <p className="text-[10px] text-slate-400 mt-1">
                   A chave deve conter entre 3 e 64 caracteres alfanuméricos sem barras.
@@ -1491,14 +1503,14 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   type="button"
                   disabled={isEditSaving}
                   onClick={handleCancelEditKey}
-                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  className="px-4 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={isEditSaving || ((editingUser.accessKey === SUPER_ADMIN_ACCESS_KEY || editingUser.id === "super_admin_root") && !confirmMasterEdit)}
-                  className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-bold text-white shadow-md shadow-indigo-600/20 transition-all flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-bold text-white shadow-md shadow-indigo-600/20 transition-all flex items-center gap-1.5 cursor-pointer"
                 >
                   {isEditSaving && <Loader2 size={13} className="animate-spin" />}
                   <span>Guardar Alterações</span>
@@ -1512,7 +1524,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
       {/* Modal de Confirmação para Restauro em Modo Substituir */}
       {showRestoreConfirmModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200 not-italic">
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-4">
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 shadow-2xl space-y-2.5">
             <div className="flex items-start gap-3">
               <div className="p-3 rounded-2xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 shrink-0">
                 <AlertTriangle className="h-6 w-6" />
@@ -1535,7 +1547,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 type="button"
                 disabled={isRestoring}
                 onClick={() => setShowRestoreConfirmModal(false)}
-                className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                className="px-4 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 Cancelar
               </button>
@@ -1543,7 +1555,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 type="button"
                 disabled={isRestoring}
                 onClick={handleExecuteRestore}
-                className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-xs font-bold text-white shadow-md shadow-amber-600/20 transition-all flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-xs font-bold text-white shadow-md shadow-amber-600/20 transition-all flex items-center gap-1.5 cursor-pointer"
               >
                 {isRestoring && <Loader2 size={13} className="animate-spin" />}
                 <span>{isRestoring ? 'A Substituir...' : 'Confirmar e Substituir'}</span>
@@ -1556,7 +1568,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
       {/* Modal de Confirmação para Apagar Dados */}
       {showWipeConfirmModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200 not-italic">
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/60 p-6 shadow-2xl space-y-4">
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/60 p-4 shadow-2xl space-y-2.5">
             <div className="flex items-start gap-3">
               <div className="p-3 rounded-2xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 shrink-0">
                 <AlertTriangle className="h-6 w-6" />
@@ -1599,7 +1611,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 value={wipeConfirmText}
                 onChange={(e) => setWipeConfirmText(e.target.value.toUpperCase())}
                 placeholder="Escreva APAGAR"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50/40 dark:bg-rose-950/30 font-mono text-xs font-bold text-slate-900 dark:text-white tracking-widest focus:outline-none focus:ring-2 focus:ring-rose-500 uppercase"
+                className="w-full px-3.5 py-1.5 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50/40 dark:bg-rose-950/30 font-mono text-xs font-bold text-slate-900 dark:text-white tracking-widest focus:outline-none focus:ring-2 focus:ring-rose-500 uppercase"
               />
             </div>
 
@@ -1611,7 +1623,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   setShowWipeConfirmModal(false);
                   setWipeConfirmText('');
                 }}
-                className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                className="px-4 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 Cancelar
               </button>
@@ -1619,7 +1631,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 type="button"
                 disabled={isWiping || wipeConfirmText !== 'APAGAR'}
                 onClick={handleExecuteWipe}
-                className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-xs font-bold text-white shadow-md shadow-rose-600/20 transition-all flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-xs font-bold text-white shadow-md shadow-rose-600/20 transition-all flex items-center gap-1.5 cursor-pointer"
               >
                 {isWiping && <Loader2 size={13} className="animate-spin" />}
                 <span>{isWiping ? 'A Apagar Dados...' : 'Sim, Eliminar Tudo Definitivamente'}</span>
@@ -1629,5 +1641,12 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
         </div>
       )}
     </div>
+    
+      <AppManualsModal
+        open={showManuals}
+        onClose={() => setShowManuals(false)}
+        defaultRole={((user?.role === 'super_admin' || user?.role === 'admin') ? 'admin' : (user?.role === 'kitchen' || user?.role === 'courier' || user?.role === 'controller') ? user.role : 'client') as ManualRole}
+      />
+    </>
   );
 };
