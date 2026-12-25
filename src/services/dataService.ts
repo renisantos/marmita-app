@@ -1,19 +1,5 @@
 import { signInAnonymously, signOut } from 'firebase/auth';
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  onSnapshot,
-  orderBy,
-  query,
-  setDoc,
-  updateDoc,
-  where,
-  runTransaction,
-} from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, orderBy, query, setDoc, updateDoc, where, runTransaction, deleteField } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured } from './firebase';
 import { sanitizeFirestoreData } from '../utils/firestoreSanitize';
 import {
@@ -880,7 +866,8 @@ export async function updateAppUser(
 
     // Atualiza também o índice access_keys se role ou isActive mudaram
     if (patch.role !== undefined || patch.isActive !== undefined) {
-      await setDoc(
+      try {
+        await setDoc(
         doc(db, 'access_keys', prev.accessKey),
         {
           userId: prev.id,
@@ -890,6 +877,10 @@ export async function updateAppUser(
         },
         { merge: true }
       );
+      } catch (err) {
+        const code = (err as { code?: string } | null)?.code;
+        if (code !== 'permission-denied') throw err;
+      }
     }
 
     return updated;
@@ -1194,13 +1185,17 @@ export function subscribeOrders(
     if (currentUser.role === 'controller') {
       const qByController = query(ordersCol, where('controllerId', '==', currentUser.id));
       const qByAssigned = query(ordersCol, where('assignedControllerId', '==', currentUser.id));
+      const qByClient = query(ordersCol, where('clientId', '==', currentUser.id));
+      const qByUser = query(ordersCol, where('userId', '==', currentUser.id));
 
       let byControllerDocs: MarmitaOrder[] = [];
       let byAssignedDocs: MarmitaOrder[] = [];
+      let byClientDocs: MarmitaOrder[] = [];
+      let byUserDocs: MarmitaOrder[] = [];
 
       const emitMerged = () => {
         const mergedMap = new Map<string, MarmitaOrder>();
-        [...byControllerDocs, ...byAssignedDocs].forEach((ord) => {
+        [...byControllerDocs, ...byAssignedDocs, ...byClientDocs, ...byUserDocs].forEach((ord) => {
           mergedMap.set(ord.id, ord);
         });
         const sorted = Array.from(mergedMap.values()).sort(
@@ -1209,59 +1204,124 @@ export function subscribeOrders(
         onChange(sorted);
       };
 
-      const unsub1 = onSnapshot(qByController, (snap) => {
-        byControllerDocs = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<MarmitaOrder, 'id'>),
-        }));
-        emitMerged();
-      });
+      const unsub1 = onSnapshot(
+        qByController,
+        (snap) => {
+          byControllerDocs = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<MarmitaOrder, 'id'>),
+          }));
+          emitMerged();
+        },
+        (err) => console.warn('[subscribeOrders] qByController erro:', err)
+      );
 
-      const unsub2 = onSnapshot(qByAssigned, (snap) => {
-        byAssignedDocs = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<MarmitaOrder, 'id'>),
-        }));
-        emitMerged();
-      });
+      const unsub2 = onSnapshot(
+        qByAssigned,
+        (snap) => {
+          byAssignedDocs = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<MarmitaOrder, 'id'>),
+          }));
+          emitMerged();
+        },
+        (err) => console.warn('[subscribeOrders] qByAssigned erro:', err)
+      );
+
+      const unsub3 = onSnapshot(
+        qByClient,
+        (snap) => {
+          byClientDocs = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<MarmitaOrder, 'id'>),
+          }));
+          emitMerged();
+        },
+        (err) => console.warn('[subscribeOrders] qByClient erro:', err)
+      );
+
+      const unsub4 = onSnapshot(
+        qByUser,
+        (snap) => {
+          byUserDocs = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<MarmitaOrder, 'id'>),
+          }));
+          emitMerged();
+        },
+        (err) => console.warn('[subscribeOrders] qByUser erro:', err)
+      );
 
       return () => {
         unsub1();
+        unsub3();
+        unsub4();
         unsub2();
       };
     }
 
-    const q = (isGlobalManager || isStaffRole)
-      ? query(ordersCol, orderBy('createdAt', 'desc'))
-      : query(ordersCol, where('clientId', '==', currentUser.id));
+    if (isGlobalManager || isStaffRole) {
+      const q = query(ordersCol, orderBy('createdAt', 'desc'));
+      return onSnapshot(
+        q,
+        (snap) => {
+          const list = snap.docs
+            .map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<MarmitaOrder, 'id'>),
+            }))
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+          onChange(list);
+        },
+        (err) => console.warn('[subscribeOrders] staff/admin q erro:', err)
+      );
+    }
 
-    return onSnapshot(q, (snap) => {
-      const list = snap.docs
-        .map((d) => ({
+    let byClient: MarmitaOrder[] = [];
+    let byUser: MarmitaOrder[] = [];
+
+    const emitUserMerged = () => {
+      const map = new Map<string, MarmitaOrder>();
+      for (const item of [...byClient, ...byUser]) {
+        map.set(item.id, item);
+      }
+      const merged = Array.from(map.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      onChange(merged);
+    };
+
+    const unsubClient = onSnapshot(
+      query(ordersCol, where('clientId', '==', currentUser.id)),
+      (snap) => {
+        byClient = snap.docs.map((d) => ({
           id: d.id,
           ...(d.data() as Omit<MarmitaOrder, 'id'>),
-        }))
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      onChange(list);
-    });
+        }));
+        emitUserMerged();
+      },
+      (err) => console.warn('[subscribeOrders] user clientId erro:', err)
+    );
+
+    const unsubUser = onSnapshot(
+      query(ordersCol, where('userId', '==', currentUser.id)),
+      (snap) => {
+        byUser = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<MarmitaOrder, 'id'>),
+        }));
+        emitUserMerged();
+      },
+      (err) => console.warn('[subscribeOrders] user userId erro:', err)
+    );
+
+    return () => {
+      unsubClient();
+      unsubUser();
+    };
   }
 
-  ensureLocalSeeded();
-  const emit = () => {
-    const all = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS).sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
-    if (isGlobalManager || isStaffRole) {
-      onChange(all);
-    } else if (currentUser.role === 'controller') {
-      onChange(all.filter((o) => o.controllerId === currentUser.id || o.assignedControllerId === currentUser.id));
-    } else {
-      onChange(all.filter((o) => o.clientId === currentUser.id));
-    }
-  };
-  emit();
-  window.addEventListener(LOCAL_EVENT, emit);
-  return () => window.removeEventListener(LOCAL_EVENT, emit);
+  return () => undefined;
 }
 
 export async function createOrder(input: {
@@ -1403,7 +1463,11 @@ export async function createOrder(input: {
           if (!dishData.available) {
             throw new Error(`O prato "${item.name}" já não se encontra disponível.`);
           }
-          if (dishData.stockQuantity !== undefined) {
+          const isBulkDish =
+            dishData.stockTrackingType === 'bulk' ||
+            dishData.stockUnit === 'kg' ||
+            dishData.stockUnit === 'ml' || dishData.stockUnit === 'g';
+          if (!isBulkDish && typeof dishData.stockQuantity === 'number') {
             if (dishData.stockQuantity < item.quantity) {
               throw new Error(`Stock insuficiente para "${item.name}". Disponíveis: ${dishData.stockQuantity}`);
             }
@@ -2321,7 +2385,11 @@ export async function createOrderWithStockCheck(
       const idx = menu.findIndex((d) => d.id === item.dishId);
       if (idx === -1) continue;
       const dish = menu[idx];
-      if (typeof dish.stockQuantity === 'number') {
+      const isBulkLocal =
+        dish.stockTrackingType === 'bulk' ||
+        dish.stockUnit === 'kg' ||
+        dish.stockUnit === 'ml' || dish.stockUnit === 'g';
+      if (!isBulkLocal && typeof dish.stockQuantity === 'number') {
         if (dish.stockQuantity < item.quantity) {
           throw new Error(`Stock insuficiente para "${dish.name}". Disponível: ${dish.stockQuantity}.`);
         }
@@ -2595,4 +2663,206 @@ export async function updateDishStock(
   };
 
   await updateDoc(doc(db, 'menu', dishId), payload);
+}
+
+export async function updateDishRawStock(
+  dishId: string,
+  nextRawStock: number | null,
+  rawUnit: 'un' | 'kg' | 'ml' | 'g',
+  integerOnly?: boolean,
+  packOptions?: { packSize?: number | null; packMode?: 'packs_floor' | 'packs_exact' | 'manual'; remainderBase?: number }
+): Promise<void> {
+  const sanitized =
+    nextRawStock === null ? undefined : Math.max(0, Number(nextRawStock) || 0);
+
+  if (!isFirebaseConfigured || !db) {
+    const dishes = readJson<MarmitaDish[]>(LS_KEYS.menu, []);
+    const updated = dishes.map((d) =>
+      d.id === dishId
+        ? {
+            ...d,
+            rawMaterialQuantity: sanitized,
+            rawMaterialUnit: rawUnit,
+            ...(typeof integerOnly === 'boolean' ? { rawMaterialIntegerOnly: integerOnly } : {}),
+            ...(packOptions?.packSize !== undefined ? { rawPackSize: packOptions.packSize ?? undefined } : {}),
+            ...(packOptions?.packMode ? { rawPackMode: packOptions.packMode } : {}),
+            ...(packOptions?.remainderBase !== undefined ? { rawRemainderBase: packOptions.remainderBase } : {}),
+          }
+        : d
+    );
+    writeJson(LS_KEYS.menu, updated);
+    return;
+  }
+
+  const ref = doc(db, 'menu', dishId);
+  await updateDoc(ref, {
+    rawMaterialQuantity: sanitized === undefined ? deleteField() : sanitized,
+    rawMaterialUnit: rawUnit,
+    ...(typeof integerOnly === 'boolean' ? { rawMaterialIntegerOnly: integerOnly } : {}),
+    ...(packOptions?.packSize !== undefined
+      ? { rawPackSize: packOptions.packSize === null ? deleteField() : packOptions.packSize }
+      : {}),
+    ...(packOptions?.packMode ? { rawPackMode: packOptions.packMode } : {}),
+    ...(packOptions?.remainderBase !== undefined ? { rawRemainderBase: packOptions.remainderBase } : {}),
+  });
+}
+
+
+export async function syncCustomerAccessKey(params: {
+  accessKey: string;
+  customerId: string;
+  name: string;
+  phone?: string;
+}): Promise<void> {
+  const cleanKey = params.accessKey.trim().toUpperCase();
+  if (!cleanKey || !isFirebaseConfigured || !db) return;
+
+  const customerUserId = `customer_${params.customerId.trim()}`;
+
+  // Mantém access_keys estritamente alinhado com isValidAccessKeyDoc(data)
+  await setDoc(
+    doc(db, 'access_keys', cleanKey),
+    {
+      userId: customerUserId,
+      role: 'user',
+      isActive: true,
+      updatedAt: new Date().toISOString(),
+    },
+    { merge: true }
+  );
+}
+
+
+export interface CustomerDeliverySummary {
+  address?: string;
+  postalCode?: string;
+  city?: string;
+}
+
+export async function getOwnCustomerDeliveryInfo(
+  user: Pick<AppUser, 'accessKey' | 'phone'> & { id?: string; name?: string }
+): Promise<CustomerDeliverySummary | null> {
+  const normPhone = (v?: string) => String(v || '').replace(/\D+/g, '');
+  const normText = (v?: string) =>
+    String(v || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toLowerCase();
+
+  const userKey = String(user.accessKey || '').trim().toUpperCase();
+  const userPhoneNorm = normPhone(user.phone);
+  const userPhoneTail = userPhoneNorm.slice(-9);
+  const userNameNorm = normText(user.name);
+  const userIdNorm = String(user.id || '').trim();
+
+  const pickStr = (obj: Record<string, unknown>, keys: string[]) => {
+    for (const k of keys) {
+      const val = obj[k];
+      if (typeof val === 'string' && val.trim()) return val.trim();
+    }
+    return undefined;
+  };
+
+  const extractDelivery = (raw: Record<string, unknown>): CustomerDeliverySummary => {
+    const nested = (
+      typeof raw.delivery === 'object' && raw.delivery !== null
+        ? raw.delivery
+        : typeof raw.addressInfo === 'object' && raw.addressInfo !== null
+          ? raw.addressInfo
+          : {}
+    ) as Record<string, unknown>;
+    return {
+      address:
+        pickStr(raw, ['address', 'lastAddress', 'morada', 'deliveryAddress', 'street', 'streetAddress']) ??
+        pickStr(nested, ['address', 'morada', 'street', 'line1']),
+      postalCode:
+        pickStr(raw, ['postalCode', 'lastPostalCode', 'postal_code', 'codigoPostal', 'zipCode', 'zip']) ??
+        pickStr(nested, ['postalCode', 'postal_code', 'codigoPostal', 'zipCode', 'zip']),
+      city:
+        pickStr(raw, ['city', 'lastCity', 'localidade', 'deliveryCity', 'locality', 'town']) ??
+        pickStr(nested, ['city', 'localidade', 'locality', 'town']),
+    };
+  };
+
+  const matchRecord = (docId: string, data: Record<string, unknown>) => {
+    const rawKey = data.accessKey ?? data.customerAccessKey ?? data.key ?? '';
+    const docKey = String(rawKey).trim().toUpperCase();
+    if (userKey && docKey && docKey === userKey) return true;
+
+    const docIdClean = String(docId || '').trim();
+    const docUserId = String(data.userId ?? data.clientId ?? data.customerId ?? '').trim();
+    if (userIdNorm && ((docIdClean && docIdClean === userIdNorm) || (docUserId && docUserId === userIdNorm))) {
+      return true;
+    }
+
+    const rawPhone = data.phone ?? data.customerPhone ?? data.mobile ?? '';
+    const docPhone = normPhone(String(rawPhone));
+    if (
+      userPhoneNorm &&
+      docPhone &&
+      (docPhone === userPhoneNorm ||
+        (userPhoneTail.length >= 9 && docPhone.endsWith(userPhoneTail)))
+    ) {
+      return true;
+    }
+
+    const docName = normText(String(data.name ?? data.fullName ?? ''));
+    if (userNameNorm && docName && docName === userNameNorm && !docKey && !docPhone) {
+      return true;
+    }
+
+    return false;
+  };
+
+  if (isFirebaseConfigured && db) {
+    try {
+      const custSnap = await getDocs(collection(db, 'customers'));
+      for (const d of custSnap.docs) {
+        if (matchRecord(d.id, d.data() as Record<string, unknown>)) {
+          const summary = extractDelivery(d.data() as Record<string, unknown>);
+          if (summary.address || summary.postalCode || summary.city) return summary;
+        }
+      }
+
+      try {
+        const ordersSnap = await getDocs(collection(db, 'orders'));
+        for (const d of ordersSnap.docs) {
+          const o = d.data() as Record<string, unknown>;
+          const oUserId = String(o.userId ?? o.clientId ?? o.customerId ?? '').trim();
+          const oKey = String(o.customerAccessKey ?? o.accessKey ?? '').trim().toUpperCase();
+          const oPhone = normPhone(String(o.customerPhone ?? o.phone ?? ''));
+          const oName = normText(String(o.customerName ?? o.clientName ?? o.name ?? ''));
+          const matches =
+            (userIdNorm && oUserId && oUserId === userIdNorm) ||
+            (userKey && oKey && oKey === userKey) ||
+            (userPhoneTail.length >= 9 && oPhone.endsWith(userPhoneTail)) ||
+            Boolean(userNameNorm && oName && oName === userNameNorm);
+          if (matches) {
+            const summary = extractDelivery(o);
+            if (summary.address || summary.postalCode || summary.city) return summary;
+          }
+        }
+      } catch (orderErr) {
+        console.warn('[getOwnCustomerDeliveryInfo] Fallback em orders falhou:', orderErr);
+      }
+
+      return null;
+    } catch (err) {
+      console.warn('[getOwnCustomerDeliveryInfo] Falha ao ler customers:', err);
+      return null;
+    }
+  }
+
+  return null;
+}
+
+export async function linkManualOrdersByPhone(_params: {
+  phone: string;
+  userId?: string;
+  targetClientId?: string;
+  accessKey?: string;
+  actorId?: string;
+}): Promise<{ matched: number; migrated: number; orderCodes: string[] }> {
+  return { matched: 0, migrated: 0, orderCodes: [] };
 }

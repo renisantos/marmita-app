@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { CartProvider } from './contexts/CartContext';
 import { ToastProvider } from './contexts/ToastContext';
+import { AppHeader } from './components/AppHeader';
 import { BottomTabBar } from './components/BottomTabBar';
 import { LoginPage } from './pages/LoginPage';
 import { MenuPage } from './pages/MenuPage';
@@ -65,19 +66,34 @@ const AppShell: React.FC = () => {
             element={(!isClient && !isStaff) ? <StatsPage defaultTab="customers" /> : <Navigate to="/menu" replace />}
           />
           <Route path="/kds" element={
-            <div className="pb-[calc(76px+env(safe-area-inset-bottom,0px))] px-4 pt-6">
-               <KitchenKdsView orders={activeOrdersForApp} />
+            <div className="min-h-screen flex flex-col">
+              <AppHeader title="KDS • Produção" subtitle="Pedidos ativos na cozinha" />
+              <div className="pb-[calc(76px+env(safe-area-inset-bottom,0px))] px-4 pt-4">
+                <KitchenKdsView orders={activeOrdersForApp} />
+              </div>
             </div>
           } />
           <Route path="/route" element={
-            <div className="pb-[calc(76px+env(safe-area-inset-bottom,0px))] px-4 pt-6">
-               <CourierRouteView orders={activeOrdersForApp} />
+            <div className="min-h-screen flex flex-col">
+              <AppHeader title="Rota do Estafeta" subtitle="Entregas pendentes" />
+              <div className="pb-[calc(76px+env(safe-area-inset-bottom,0px))] px-4 pt-4">
+                <CourierRouteView orders={activeOrdersForApp} />
+              </div>
             </div>
           } />
           <Route path="/stock" element={
             (!isClient && !isStaff) ? (
-              <div className="pb-[calc(76px+env(safe-area-inset-bottom,0px))] px-4 pt-6">
-                <StockView dishes={[]} />
+              <div className="min-h-screen flex flex-col">
+                <AppHeader title="Stock" subtitle="Sincronizado com os pratos da Ementa" />
+                <div className="pb-[calc(76px+env(safe-area-inset-bottom,0px))] px-4 pt-4">
+                  {(isSuperAdmin || isAdmin || isController) ? (
+                    <StockView dishes={[]} />
+                  ) : (
+                    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-6 text-center text-xs font-semibold text-slate-500">
+                      Acesso ao Stock reservado a Admin e Super Admin.
+                    </div>
+                  )}
+                </div>
               </div>
             ) : <Navigate to="/menu" replace />
           } />

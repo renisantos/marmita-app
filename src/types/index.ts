@@ -41,6 +41,13 @@ export interface MarmitaDish {
   category?: string;
   available: boolean;
   stockQuantity?: number;
+  stockTrackingType?: 'prepared' | 'bulk';
+  stockUnit?: 'un' | 'kg' | 'ml' | 'g';
+  rawMaterialQuantity?: number;
+  rawMaterialUnit?: 'kg' | 'ml' | 'g';
+  rawMaterialIntegerOnly?: boolean;
+  minStockQuantity?: number;
+  minRawMaterialQuantity?: number;
   sortOrder: number;
 }
 
