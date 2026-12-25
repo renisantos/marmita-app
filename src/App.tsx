@@ -9,6 +9,7 @@ import { MenuPage } from './pages/MenuPage';
 import { CartPage } from './pages/CartPage';
 import { KitchenKdsView } from './components/KitchenKdsView';
 import { CourierRouteView } from './components/CourierRouteView';
+import { StockView } from './components/StockView';
 import { OrdersPage } from './pages/OrdersPage';
 import { StatsPage } from './pages/StatsPage';
 
@@ -72,6 +73,13 @@ const AppShell: React.FC = () => {
             <div className="pb-[calc(76px+env(safe-area-inset-bottom,0px))] px-4 pt-6">
                <CourierRouteView orders={activeOrdersForApp} />
             </div>
+          } />
+          <Route path="/stock" element={
+            (!isClient && !isStaff) ? (
+              <div className="pb-[calc(76px+env(safe-area-inset-bottom,0px))] px-4 pt-6">
+                <StockView dishes={[]} />
+              </div>
+            ) : <Navigate to="/menu" replace />
           } />
           <Route path="*" element={<Navigate to={initialRedirect} replace />} />
         </Routes>

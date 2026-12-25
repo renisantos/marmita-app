@@ -6,6 +6,7 @@ import { sanitizeFirestoreData as sanitizePayload } from './firestoreSanitize';
 import { getOrderOpenAmount, isCreditOverdue, isOrderOpenCredit, normalizeDeliveryZone } from './format';
 
 export interface FrequentCustomer {
+  accessKey?: string;
   id?: string;
   clientId?: string;
   name: string;

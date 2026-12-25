@@ -5,6 +5,7 @@ import {
   ShoppingBag,
   ClipboardList, ChefHat, MapPin,
   BarChart3,
+  Boxes,
   Users,
 } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
@@ -60,6 +61,7 @@ export const BottomTabBar: React.FC = () => {
       { to: "/orders", label: "Pedidos", icon: ClipboardList, ChefHat, MapPin },
       { to: "/customers", label: "Clientes", icon: Users },
       { to: "/kds", label: "Cozinha", icon: ChefHat },
+      { to: "/stock", label: "Estoque", icon: Boxes },
       { to: "/route", label: "Estafeta", icon: MapPin },
       { to: "/menu", label: "Ementa", icon: UtensilsCrossed },
       { to: "/stats", label: isAdmin || isSuperAdmin ? "Finanças" : "Operação", icon: BarChart3 },

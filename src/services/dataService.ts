@@ -46,7 +46,7 @@ import type {
   RestoreMode,
   RestoreResult,
 } from '../types';
-import { isValidAccessKeyFormat } from '../utils/format';
+import { isValidAccessKeyFormat, generateMarmitaKey } from "../utils/format";
 
 // ---------------------------------------------------------------------------
 // Local Demo Store (usado automaticamente quando .env Firebase não está ativo)
@@ -2336,11 +2336,12 @@ export async function createOrderWithStockCheck(
     return id;
   }
 
-  const orderRef = doc(collection(db, 'orders'));
-  await runTransaction(db, async (tx) => {
+  const firestore = db;
+  const orderRef = doc(collection(firestore, 'orders'));
+  await runTransaction(firestore, async (tx) => {
     const dishUpdates: Array<{ ref: ReturnType<typeof doc>; nextStock: number }> = [];
     for (const item of orderData.items) {
-      const dishRef = doc(db, 'menu', item.dishId);
+      const dishRef = doc(firestore, 'menu', item.dishId);
       const dishSnap = await tx.get(dishRef);
       if (!dishSnap.exists()) continue;
       const dish = dishSnap.data() as MarmitaDish;
@@ -2386,8 +2387,9 @@ export async function cancelOrderAndRestoreStock(
     return;
   }
 
-  await runTransaction(db, async (tx) => {
-    const orderRef = doc(db, 'orders', orderId);
+  const firestore = db;
+  await runTransaction(firestore, async (tx) => {
+    const orderRef = doc(firestore, 'orders', orderId);
     const orderSnap = await tx.get(orderRef);
     if (!orderSnap.exists()) throw new Error('Pedido não encontrado.');
     const order = orderSnap.data() as MarmitaOrder;
@@ -2395,7 +2397,7 @@ export async function cancelOrderAndRestoreStock(
     if (order.status === 'entregue') throw new Error('Não é possível cancelar um pedido já entregue.');
 
     for (const item of order.items) {
-      const dishRef = doc(db, 'menu', item.dishId);
+      const dishRef = doc(firestore, 'menu', item.dishId);
       const dishSnap = await tx.get(dishRef);
       if (!dishSnap.exists()) continue;
       const dish = dishSnap.data() as MarmitaDish;
@@ -2455,8 +2457,9 @@ export async function addOrderPayment(
     return;
   }
 
-  await runTransaction(db, async (tx) => {
-    const orderRef = doc(db, 'orders', orderId);
+  const firestore = db;
+  await runTransaction(firestore, async (tx) => {
+    const orderRef = doc(firestore, 'orders', orderId);
     const snap = await tx.get(orderRef);
     if (!snap.exists()) throw new Error('Pedido não encontrado.');
     const order = snap.data() as MarmitaOrder;
@@ -2551,4 +2554,45 @@ export async function assignOrUpdateCustomerAccessKey(input: {
     { merge: true }
   );
   return { userId, accessKey: finalKey };
+}
+
+export async function updateDishStock(
+  dishId: string,
+  nextStock: number | null,
+  available?: boolean
+): Promise<void> {
+  const sanitized =
+    nextStock === null ? undefined : Math.max(0, Math.floor(Number(nextStock) || 0));
+
+  if (!isFirebaseConfigured || !db) {
+    const dishes = readJson<MarmitaDish[]>(LS_KEYS.menu, []);
+    const updated = dishes.map((d) =>
+      d.id === dishId
+        ? {
+            ...d,
+            stockQuantity: sanitized,
+            available:
+              typeof available === 'boolean'
+                ? available
+                : sanitized === undefined
+                  ? d.available
+                  : sanitized > 0,
+          }
+        : d
+    );
+    writeJson(LS_KEYS.menu, updated);
+    return;
+  }
+
+  const payload: { stockQuantity: number | null; available: boolean } = {
+    stockQuantity: sanitized === undefined ? null : sanitized,
+    available:
+      typeof available === 'boolean'
+        ? available
+        : sanitized === undefined
+          ? true
+          : sanitized > 0,
+  };
+
+  await updateDoc(doc(db, 'menu', dishId), payload);
 }

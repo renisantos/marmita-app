@@ -18,6 +18,7 @@ import {
   Phone,
   MapPin,
   Edit2,
+  KeyRound,
   ShoppingBag,
   X,
   UserPlus,
@@ -31,7 +32,7 @@ import {
   Trash2,
   Loader2,
 } from 'lucide-react';
-import { formatEur, formatDateTimePt, isOrderSettled, isOrderOpenCredit, isCreditOverdue, ORDER_STATUS_META } from '../utils/format';
+import { formatEur, formatDateTimePt, isOrderSettled, isOrderOpenCredit, isCreditOverdue, ORDER_STATUS_META, generateMarmitaKey, isValidAccessKeyFormat } from '../utils/format';
 import { OrderReceiptModal } from './OrderReceiptModal';
 import { settleCreditOrder } from '../services/dataService';
 import { useAuth } from '../contexts/AuthContext';
@@ -138,6 +139,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
         lastAddress: (editingCustomer.lastAddress || '').trim(),
         lastPostalCode: (editingCustomer.lastPostalCode || '').trim(),
         lastCity: (editingCustomer.lastCity || '').trim(),
+        accessKey: (editingCustomer.accessKey || '').trim().toUpperCase(),
         notes: (editingCustomer.notes || '').trim(),
         updatedAt: new Date().toISOString(),
       });
@@ -566,6 +568,41 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
               <button type="button" onClick={() => setEditingCustomer(null)}><X size={16} /></button>
             </div>
             <form onSubmit={handleSaveEdit} className="space-y-3 text-xs">
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Chave de Acesso</label>
+                <div className="flex gap-2">
+                  <div className="relative flex-1">
+                    <KeyRound size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={editingCustomer.accessKey || ''}
+                      onChange={(e) =>
+                        setEditingCustomer((prev) =>
+                          prev ? { ...prev, accessKey: e.target.value.toUpperCase() } : prev
+                        )
+                      }
+                      placeholder="Ex.: MRM-A1B2C3"
+                      className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-xs uppercase"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingCustomer((prev) =>
+                        prev ? { ...prev, accessKey: generateMarmitaKey() } : prev
+                      )
+                    }
+                    className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] shrink-0"
+                  >
+                    Gerar chave
+                  </button>
+                </div>
+                {editingCustomer.accessKey && !isValidAccessKeyFormat(editingCustomer.accessKey) && (
+                  <p className="text-[10px] text-amber-600 mt-1">
+                    Formato não padrão — confirma antes de guardar.
+                  </p>
+                )}
+              </div>
               <div>
                 <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Nome Completo *</label>
                 <input
