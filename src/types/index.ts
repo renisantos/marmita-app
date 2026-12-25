@@ -46,6 +46,9 @@ export interface MarmitaDish {
   rawMaterialQuantity?: number;
   rawMaterialUnit?: 'kg' | 'ml' | 'g';
   rawMaterialIntegerOnly?: boolean;
+  rawPackSize?: number;
+  rawPackMode?: 'packs_floor' | 'packs_exact' | 'manual';
+  rawRemainderBase?: number;
   minStockQuantity?: number;
   minRawMaterialQuantity?: number;
   sortOrder: number;

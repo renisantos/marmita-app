@@ -145,19 +145,64 @@ export const StockView: React.FC<StockViewProps> = ({ dishes: dishesProp, onRefr
     return inferStockUnit(dish) === 'ml' ? 'ml' : 'g';
   };
 
+  const [rawPackDrafts, setRawPackDrafts] = useState<Record<string, string>>({});
+  const [rawPackModes, setRawPackModes] = useState<Record<string, PackMode>>({});
+
+  const getDishPackSize = (dish: MarmitaDish): number | null => {
+    const draft = rawPackDrafts[dish.id];
+    if (draft !== undefined) {
+      const parsed = Number(draft.replace(',', '.'));
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    }
+    return typeof dish.rawPackSize === 'number' && dish.rawPackSize > 0 ? dish.rawPackSize : null;
+  };
+
+  const getDishPackMode = (dish: MarmitaDish): PackMode => {
+    if (rawPackModes[dish.id]) return rawPackModes[dish.id];
+    if (dish.rawPackMode === 'packs_floor' || dish.rawPackMode === 'packs_exact' || dish.rawPackMode === 'manual') {
+      return dish.rawPackMode;
+    }
+    return dish.rawMaterialIntegerOnly ? 'packs_floor' : 'manual';
+  };
+
   const applyRawStock = async (
     dish: MarmitaDish,
     nextRaw: number | null,
     integerOnly?: boolean
   ) => {
     const unit = getRawUnit(dish);
+    const mode = getDishPackMode(dish);
+    const packSize = getDishPackSize(dish);
     const intOnly =
       typeof integerOnly === 'boolean'
         ? integerOnly
         : Boolean(rawIntOnly[dish.id] ?? dish.rawMaterialIntegerOnly);
+    const calc =
+      typeof nextRaw === 'number'
+        ? computeDishPackUnits({
+            rawAmount: nextRaw,
+            unit,
+            packSize,
+            mode,
+            integerOnly: intOnly,
+          })
+        : { units: 0, remainderBase: 0 };
+    const nextStockQty =
+      nextRaw === null
+        ? undefined
+        : mode === 'manual'
+          ? dish.stockQuantity
+          : calc.units;
     setSavingId(dish.id);
     try {
-      await updateDishRawStock(dish.id, nextRaw, unit, intOnly);
+      await updateDishRawStock(dish.id, nextRaw, unit, intOnly, {
+        packSize,
+        packMode: mode,
+        remainderBase: calc.remainderBase,
+      });
+      if (typeof nextStockQty === 'number') {
+        await updateDishStock(dish.id, nextStockQty);
+      }
       setInternalDishes((prev) =>
         prev.map((item) =>
           item.id === dish.id
@@ -166,11 +211,20 @@ export const StockView: React.FC<StockViewProps> = ({ dishes: dishesProp, onRefr
                 rawMaterialQuantity: nextRaw === null ? undefined : nextRaw,
                 rawMaterialUnit: unit,
                 rawMaterialIntegerOnly: intOnly,
+                rawPackSize: packSize ?? undefined,
+                rawPackMode: mode,
+                rawRemainderBase: calc.remainderBase,
+                ...(typeof nextStockQty === 'number' ? { stockQuantity: nextStockQty } : {}),
               }
             : item
         )
       );
       setRawDrafts((prev) => {
+        const next = { ...prev };
+        delete next[dish.id];
+        return next;
+      });
+      setRawPackDrafts((prev) => {
         const next = { ...prev };
         delete next[dish.id];
         return next;
@@ -445,6 +499,42 @@ export const StockView: React.FC<StockViewProps> = ({ dishes: dishesProp, onRefr
                               <option value="ml">ml</option>
                               <option value="g">g</option>
                             </select>
+                            <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300">
+                              <span>Embalagem:</span>
+                              <input
+                                type="number"
+                                step="any"
+                                min="0"
+                                value={
+                                  rawPackDrafts[dish.id] ??
+                                  (typeof dish.rawPackSize === 'number' ? String(dish.rawPackSize) : '')
+                                }
+                                onChange={(e) =>
+                                  setRawPackDrafts((prev) => ({ ...prev, [dish.id]: e.target.value }))
+                                }
+                                placeholder="ex. 250"
+                                className="w-20 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 font-mono font-bold text-slate-900 dark:text-white"
+                              />
+                              <span className="font-semibold text-slate-400">{getRawUnit(dish)}</span>
+                            </label>
+                            <select
+                              aria-label={`Modo de cálculo de ${dish.name}`}
+                              value={getDishPackMode(dish)}
+                              onChange={(e) => {
+                                const nextMode = e.target.value as PackMode;
+                                setRawPackModes((prev) => ({ ...prev, [dish.id]: nextMode }));
+                              }}
+                              className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-1 font-bold text-slate-700 dark:text-slate-200"
+                            >
+                              <option value="packs_floor">Embalagens (inteiro + sobra)</option>
+                              <option value="packs_exact">Embalagens (exato)</option>
+                              <option value="manual">Manual (stepper)</option>
+                            </select>
+                            {typeof dish.rawRemainderBase === 'number' && dish.rawRemainderBase > 0 && (
+                              <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded-full">
+                                Sobra: {dish.rawRemainderBase} {getRawUnit(dish) === 'kg' ? 'g' : getRawUnit(dish)}
+                              </span>
+                            )}
                             <button
                               type="button"
                               disabled={busy}
