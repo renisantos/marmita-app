@@ -109,8 +109,9 @@ export const NewManualOrderModal: React.FC<Props> = ({ onClose, initialCustomer,
   }, [orderItems]);
 
   const deliveryCalc = useMemo(() => {
+    const origin = settings.baseOriginLocation || 'Santo Amaro, Oeiras';
     if (deliveryMode !== 'delivery') {
-      return { finalDeliveryFee: 0, zoneName: 'Takeaway (Santo Amaro, Oeiras)', isDeliverable: true };
+      return { finalDeliveryFee: 0, zoneName: `Takeaway (${origin})`, isDeliverable: true };
     }
     return calculateDeliveryFee({
       address,
@@ -370,7 +371,7 @@ export const NewManualOrderModal: React.FC<Props> = ({ onClose, initialCustomer,
                     : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
                 }`}
               >
-                <CheckCircle2 size={14} /> Takeaway (Santo Amaro)
+                <CheckCircle2 size={14} /> Takeaway ({settings.baseOriginLocation || 'Santo Amaro, Oeiras'})
               </button>
             </div>
 

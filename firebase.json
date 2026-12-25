@@ -4,6 +4,7 @@
     "indexes": "firestore.indexes.json"
   },
   "hosting": {
+    "site": "marmita-app-dbar",
     "public": "dist",
     "ignore": [
       "firebase.json",

@@ -502,6 +502,17 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------------------------------
+    // DespensaSmart (isolado em /artifacts/pt.despensasmart.app/...)
+    // ------------------------------------------------------------------------
+    match /artifacts/pt.despensasmart.app/users/{userId}/{document=**} {
+      allow read, write: if isAuthenticated() && request.auth.uid == userId;
+    }
+
+    match /artifacts/pt.despensasmart.app/households/{householdId}/{document=**} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ------------------------------------------------------------------------
     // Default Deny
     // ------------------------------------------------------------------------
     match /{document=**} {

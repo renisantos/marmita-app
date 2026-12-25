@@ -5,7 +5,16 @@ export type DeliveryMode = 'delivery' | 'takeaway';
 export type PaymentMethod = 'mbway' | 'multibanco' | 'cartao' | 'numerario' | 'fiado';
 
 export type CreditStatus = 'none' | 'pending_approval' | 'approved' | 'rejected' | 'settled';
-export type PaymentStatus = 'pending' | 'paid';
+export type PaymentStatus = 'pending' | 'partial' | 'paid';
+
+export interface OrderPaymentEntry {
+  id: string;
+  method: Exclude<PaymentMethod, 'fiado'>;
+  amount: number;
+  paidAt: string;
+  recordedBy: string;
+  reference?: string;
+}
 
 export interface AppUser {
   id: string;
@@ -123,6 +132,7 @@ export interface MarmitaOrder {
   creditSettledAt?: string | null;
   creditSettledBy?: string | null;
 
+  payments?: OrderPaymentEntry[];
 }
 
 export interface DishIconItem {
@@ -141,6 +151,7 @@ export interface DeliveryZoneConfig {
 }
 
 export interface EcommerceSettings {
+  baseOriginLocation?: string;
   deliveryFee: number;
   minOrderValue: number;
   freeDeliveryThreshold: number;
@@ -189,5 +200,58 @@ export interface SavedForLaterItem {
   price: number;
   iconUrl: string;
   createdAt: string;
+}
+
+export interface BackupCustomer {
+  id?: string;
+  clientId?: string;
+  name: string;
+  phone: string;
+  ordersCount: number;
+  totalSpent: number;
+  openCreditAmount?: number;
+  openCreditOrdersCount?: number;
+  overdueCreditAmount?: number;
+  overdueCreditOrdersCount?: number;
+  hasOpenCredit?: boolean;
+  lastOrderAt?: unknown;
+  lastCreditAt?: unknown;
+  lastAddress?: string;
+  lastPostalCode?: string;
+  lastCity?: string;
+  lastZone?: string;
+  notes?: string;
+  updatedAt?: string;
+}
+
+export interface MarmitaBackupData {
+  version: number;
+  exportedAt: string;
+  appName: string;
+  environment?: 'firestore' | 'local';
+  data: {
+    menu?: MarmitaDish[];
+    orders?: MarmitaOrder[];
+    users?: AppUser[];
+    customers?: BackupCustomer[];
+    ecommerce?: EcommerceSettings;
+    dishIcons?: DishIconItem[];
+    promoCodes?: PromoCode[];
+    reviews?: Review[];
+  };
+}
+
+export type RestoreMode = 'merge' | 'replace';
+
+export interface RestoreResult {
+  restoredCounts: {
+    menu: number;
+    orders: number;
+    users: number;
+    customers: number;
+    promoCodes: number;
+    reviews: number;
+    dishIcons: number;
+  };
 }
 

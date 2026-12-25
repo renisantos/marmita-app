@@ -1,4 +1,4 @@
-import { collection, doc, getDoc, getDocs, onSnapshot, setDoc, Timestamp } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, setDoc, Timestamp } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from '../services/firebase';
 import { ensureActiveFirestoreSession } from '../services/sessionAuth';
 import type { AppUser, MarmitaOrder } from '../types';
@@ -27,16 +27,16 @@ export interface FrequentCustomer {
   updatedAt?: string;
 }
 
-const LOCAL_CUSTOMERS_KEY = 'marmita_app_customers_v1';
-const LOCAL_CUSTOMERS_EVENT = 'marmita-customers-updated';
+export const LOCAL_CUSTOMERS_KEY = 'marmita_app_customers_v1';
+export const LOCAL_CUSTOMERS_EVENT = 'marmita-customers-updated';
 
-function emitLocalCustomersUpdate(): void {
+export function emitLocalCustomersUpdate(): void {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(LOCAL_CUSTOMERS_EVENT));
   }
 }
 
-function readLocalCustomers(): FrequentCustomer[] {
+export function readLocalCustomers(): FrequentCustomer[] {
   if (typeof window === 'undefined') return [];
   try {
     const raw = localStorage.getItem(LOCAL_CUSTOMERS_KEY);
@@ -48,7 +48,7 @@ function readLocalCustomers(): FrequentCustomer[] {
   }
 }
 
-function writeLocalCustomers(customers: FrequentCustomer[]): void {
+export function writeLocalCustomers(customers: FrequentCustomer[]): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(LOCAL_CUSTOMERS_KEY, JSON.stringify(customers));
@@ -685,3 +685,69 @@ export const aggregateFrequentCustomers = async (orders: MarmitaOrder[]): Promis
 
   return buildAggregatedFrequentCustomers(customerDocs, orders);
 };
+
+/**
+ * Elimina um cliente frequente (documentos na coleção `customers` e encomendas associadas).
+ * Apenas acessível por Super Admin (`isSuperAdmin`).
+ */
+export async function deleteFrequentCustomer(
+  customer: FrequentCustomer,
+  options?: {
+    deleteAssociatedOrders?: boolean;
+    actor?: AppUser | null;
+  }
+): Promise<void> {
+  const shouldDeleteOrders = options?.deleteAssociatedOrders ?? true;
+
+  if (isFirebaseConfigured && db) {
+    await ensureActiveFirestoreSession(options?.actor);
+
+    // 1. Elimina documentos de customer correspondentes
+    try {
+      const snap = await getDocs(collection(db, 'customers'));
+      for (const d of snap.docs) {
+        const data = { ...(d.data() as Omit<FrequentCustomer, 'id'>), id: d.id };
+        if (areSameCustomer(customer, data) || d.id === customer.id) {
+          await deleteDoc(d.ref).catch(() => undefined);
+        }
+      }
+    } catch (err) {
+      console.warn('[deleteFrequentCustomer] Erro ao eliminar doc no Firestore:', err);
+    }
+
+    // 2. Elimina encomendas associadas
+    if (shouldDeleteOrders) {
+      try {
+        const ordersSnap = await getDocs(collection(db, 'orders'));
+        for (const d of ordersSnap.docs) {
+          const ord = { ...(d.data() as Omit<MarmitaOrder, 'id'>), id: d.id };
+          if (areSameCustomer(customer, ord)) {
+            await deleteDoc(d.ref).catch(() => undefined);
+          }
+        }
+      } catch (err) {
+        console.warn('[deleteFrequentCustomer] Erro ao eliminar encomendas associadas:', err);
+      }
+    }
+  }
+
+  // Atualização em Armazenamento Local
+  const localCustomers = readLocalCustomers();
+  const nextCustomers = localCustomers.filter((c) => !areSameCustomer(customer, c) && c.id !== customer.id);
+  writeLocalCustomers(nextCustomers);
+
+  if (shouldDeleteOrders && typeof window !== 'undefined') {
+    try {
+      const rawOrders = localStorage.getItem('marmita_app_orders_v1');
+      if (rawOrders) {
+        const orders = JSON.parse(rawOrders) as MarmitaOrder[];
+        const nextOrders = orders.filter((o) => !areSameCustomer(customer, o));
+        localStorage.setItem('marmita_app_orders_v1', JSON.stringify(nextOrders));
+        window.dispatchEvent(new CustomEvent('marmita-local-store-updated'));
+      }
+    } catch {
+      // ignore
+    }
+  }
+}
+

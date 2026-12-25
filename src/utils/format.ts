@@ -115,6 +115,18 @@ export function formatPaymentMethodLabel(method: string): string {
   }
 }
 
+
+export function getOrderPaidAmount(order: {
+  paidAmount?: number;
+  payments?: Array<{ amount?: number }>;
+}): number {
+  if (Array.isArray(order.payments) && order.payments.length > 0) {
+    const sum = order.payments.reduce((acc, p) => acc + Number(p?.amount || 0), 0);
+    return Number(Math.max(0, sum).toFixed(2));
+  }
+  return Number(Math.max(0, Number(order.paidAmount || 0)).toFixed(2));
+}
+
 export function isOrderSettled(order: {
   paymentConfirmed?: boolean;
   isPaid?: boolean;

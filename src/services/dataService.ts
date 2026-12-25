@@ -16,7 +16,15 @@ import {
 } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured } from './firebase';
 import { sanitizeFirestoreData } from '../utils/firestoreSanitize';
-import { upsertFrequentCustomerFromOrder } from '../utils/frequentCustomers';
+import {
+  upsertFrequentCustomerFromOrder,
+  readLocalCustomers,
+  writeLocalCustomers,
+  deleteFrequentCustomer,
+  type FrequentCustomer,
+} from '../utils/frequentCustomers';
+
+export { deleteFrequentCustomer };
 import { DISH_ICON_PRESETS } from '../config/dishAssets';
 import { SEED_MENU, SEED_ORDERS, SEED_USERS, SUPER_ADMIN_ACCESS_KEY } from './seedData';
 import type {
@@ -33,14 +41,17 @@ import type {
   Review,
   SavedForLaterItem,
   DeliveryMode,
-  PaymentMethod
+  PaymentMethod,
+  MarmitaBackupData,
+  RestoreMode,
+  RestoreResult,
 } from '../types';
 import { isValidAccessKeyFormat } from '../utils/format';
 
 // ---------------------------------------------------------------------------
 // Local Demo Store (usado automaticamente quando .env Firebase não está ativo)
 // ---------------------------------------------------------------------------
-const LS_KEYS = {
+export const LS_KEYS = {
   users: 'marmita_app_users_v1',
   menu: 'marmita_app_menu_v1',
   orders: 'marmita_app_orders_v1',
@@ -420,6 +431,7 @@ export async function logoutSession(): Promise<void> {
 // Configurações de Logística (Ecommerce Settings - Zonas Santo Amaro, Oeiras)
 // ---------------------------------------------------------------------------
 export const DEFAULT_ECOMMERCE_SETTINGS: EcommerceSettings = {
+  baseOriginLocation: 'Santo Amaro, Oeiras',
   deliveryFee: 5,
   minOrderValue: 0,
   freeDeliveryThreshold: 40,
@@ -460,6 +472,7 @@ export async function getEcommerceSettings(): Promise<EcommerceSettings> {
       return {
         ...DEFAULT_ECOMMERCE_SETTINGS,
         ...data,
+        baseOriginLocation: data.baseOriginLocation || DEFAULT_ECOMMERCE_SETTINGS.baseOriginLocation,
         zone1: { ...DEFAULT_ECOMMERCE_SETTINGS.zone1!, ...(data.zone1 || {}) },
         zone2: { ...DEFAULT_ECOMMERCE_SETTINGS.zone2!, ...(data.zone2 || {}) },
         zone3: { ...DEFAULT_ECOMMERCE_SETTINGS.zone3!, ...(data.zone3 || {}) },
@@ -473,6 +486,7 @@ export async function getEcommerceSettings(): Promise<EcommerceSettings> {
   return {
     ...DEFAULT_ECOMMERCE_SETTINGS,
     ...stored,
+    baseOriginLocation: stored.baseOriginLocation || DEFAULT_ECOMMERCE_SETTINGS.baseOriginLocation,
     zone1: { ...DEFAULT_ECOMMERCE_SETTINGS.zone1!, ...(stored.zone1 || {}) },
     zone2: { ...DEFAULT_ECOMMERCE_SETTINGS.zone2!, ...(stored.zone2 || {}) },
     zone3: { ...DEFAULT_ECOMMERCE_SETTINGS.zone3!, ...(stored.zone3 || {}) },
@@ -1870,4 +1884,671 @@ export async function updateCreditDueDate(
   const current = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
   const updated = current.map((o) => (o.id === order.id ? { ...o, ...patch } : o));
   writeJson(LS_KEYS.orders, updated);
+}
+
+// ---------------------------------------------------------------------------
+// Cópia de Segurança (Backup), Restauro & Limpeza de Dados
+// ---------------------------------------------------------------------------
+
+export function triggerJsonDownload(data: unknown, filename: string): void {
+  if (typeof window === 'undefined') return;
+  const jsonStr = JSON.stringify(data, null, 2);
+  const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export async function exportMarmitaBackup(actor?: AppUser | null): Promise<MarmitaBackupData> {
+  if (isFirebaseConfigured && db) {
+    await ensureActiveFirestoreSession(actor);
+
+    const [
+      menuSnap,
+      ordersSnap,
+      usersSnap,
+      customersSnap,
+      ecommerceSnap,
+      iconsSnap,
+      promoSnap,
+      reviewsSnap,
+    ] = await Promise.all([
+      getDocs(collection(db, 'menu')).catch(() => ({ docs: [] })),
+      getDocs(collection(db, 'orders')).catch(() => ({ docs: [] })),
+      getDocs(collection(db, 'users')).catch(() => ({ docs: [] })),
+      getDocs(collection(db, 'customers')).catch(() => ({ docs: [] })),
+      getDoc(doc(db, 'settings', 'ecommerce')).catch(() => null),
+      getDocs(collection(db, 'dish_icons')).catch(() => ({ docs: [] })),
+      getDocs(collection(db, 'promo_codes')).catch(() => ({ docs: [] })),
+      getDocs(collection(db, 'reviews')).catch(() => ({ docs: [] })),
+    ]);
+
+    const menu = menuSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MarmitaDish, 'id'>) }));
+    const orders = ordersSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MarmitaOrder, 'id'>) }));
+    const users = usersSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AppUser, 'id'>) }));
+    const customers = customersSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FrequentCustomer, 'id'>) }));
+    const ecommerce = ecommerceSnap && ecommerceSnap.exists()
+      ? ({ ...DEFAULT_ECOMMERCE_SETTINGS, ...(ecommerceSnap.data() as Partial<EcommerceSettings>) })
+      : DEFAULT_ECOMMERCE_SETTINGS;
+    const dishIcons = iconsSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DishIconItem, 'id'>) }));
+    const promoCodes = promoSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PromoCode, 'id'>) }));
+    const reviews = reviewsSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Review, 'id'>) }));
+
+    return {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      appName: 'Marmita App',
+      environment: 'firestore',
+      data: {
+        menu,
+        orders,
+        users,
+        customers,
+        ecommerce,
+        dishIcons,
+        promoCodes,
+        reviews,
+      },
+    };
+  }
+
+  // Fallback Local
+  ensureLocalSeeded();
+  const menu = readJson<MarmitaDish[]>(LS_KEYS.menu, SEED_MENU);
+  const orders = readJson<MarmitaOrder[]>(LS_KEYS.orders, SEED_ORDERS);
+  const users = readJson<AppUser[]>(LS_KEYS.users, SEED_USERS);
+  const customers = readLocalCustomers();
+  const ecommerce = readJson<EcommerceSettings>(LS_KEYS.ecommerce, DEFAULT_ECOMMERCE_SETTINGS);
+  const dishIcons = readJson<DishIconItem[]>(LS_KEYS.dishIcons, []);
+  const promoCodes = readJson<PromoCode[]>(LS_KEYS.promoCodes, []);
+  const reviews = readJson<Review[]>(LS_KEYS.reviews, []);
+
+  return {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    appName: 'Marmita App',
+    environment: 'local',
+    data: {
+      menu,
+      orders,
+      users,
+      customers,
+      ecommerce,
+      dishIcons,
+      promoCodes,
+      reviews,
+    },
+  };
+}
+
+export async function wipeMarmitaData(actor?: AppUser | null): Promise<void> {
+  if (isFirebaseConfigured && db) {
+    await ensureActiveFirestoreSession(actor);
+
+    // 1. Elimina Encomendas
+    try {
+      const ordersSnap = await getDocs(collection(db, 'orders'));
+      for (const d of ordersSnap.docs) {
+        await deleteDoc(d.ref).catch(() => undefined);
+      }
+    } catch (err) {
+      console.warn('[wipeMarmitaData] Erro ao limpar orders:', err);
+    }
+
+    // 2. Elimina Ementa
+    try {
+      const menuSnap = await getDocs(collection(db, 'menu'));
+      for (const d of menuSnap.docs) {
+        await deleteDoc(d.ref).catch(() => undefined);
+      }
+    } catch (err) {
+      console.warn('[wipeMarmitaData] Erro ao limpar menu:', err);
+    }
+
+    // 3. Elimina Clientes Frequentes
+    try {
+      const custSnap = await getDocs(collection(db, 'customers'));
+      for (const d of custSnap.docs) {
+        await deleteDoc(d.ref).catch(() => undefined);
+      }
+    } catch (err) {
+      console.warn('[wipeMarmitaData] Erro ao limpar customers:', err);
+    }
+
+    // 4. Elimina Promoções e Avaliações
+    try {
+      const promoSnap = await getDocs(collection(db, 'promo_codes'));
+      for (const d of promoSnap.docs) {
+        await deleteDoc(d.ref).catch(() => undefined);
+      }
+      const reviewsSnap = await getDocs(collection(db, 'reviews'));
+      for (const d of reviewsSnap.docs) {
+        await deleteDoc(d.ref).catch(() => undefined);
+      }
+    } catch (err) {
+      console.warn('[wipeMarmitaData] Erro ao limpar promo/reviews:', err);
+    }
+
+    // 5. Elimina Utilizadores (NUNCA remover super_admin ou chave mestra)
+    try {
+      const usersSnap = await getDocs(collection(db, 'users'));
+      for (const d of usersSnap.docs) {
+        const u = d.data() as AppUser;
+        const isMaster =
+          u.role === 'super_admin' ||
+          u.accessKey === SUPER_ADMIN_ACCESS_KEY ||
+          u.id === 'super_admin_root';
+        if (!isMaster) {
+          await deleteDoc(d.ref).catch(() => undefined);
+          if (u.accessKey) {
+            await deleteDoc(doc(db, 'access_keys', u.accessKey)).catch(() => undefined);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[wipeMarmitaData] Erro ao limpar utilizadores:', err);
+    }
+
+    // 6. Elimina Rascunhos e Guardados
+    try {
+      const draftsSnap = await getDocs(collection(db, 'drafts'));
+      for (const d of draftsSnap.docs) {
+        await deleteDoc(d.ref).catch(() => undefined);
+      }
+      const savedSnap = await getDocs(collection(db, 'saved_for_later'));
+      for (const d of savedSnap.docs) {
+        await deleteDoc(d.ref).catch(() => undefined);
+      }
+    } catch (err) {
+      console.warn('[wipeMarmitaData] Erro ao limpar drafts/saved:', err);
+    }
+  }
+
+  // Sempre sincroniza o armazenamento local escrevendo [] para evitar re-semeadura no ensureLocalSeeded
+  writeJson(LS_KEYS.menu, []);
+  writeJson(LS_KEYS.orders, []);
+  writeJson(LS_KEYS.promoCodes, []);
+  writeJson(LS_KEYS.reviews, []);
+  writeJson(LS_KEYS.savedForLater, []);
+  writeJson(LS_KEYS.drafts, {});
+  writeLocalCustomers([]);
+
+  // Preserva estritamente contas de super_admin / chaves mestras no modo local
+  const currentUsers = readJson<AppUser[]>(LS_KEYS.users, SEED_USERS);
+  const preservedUsers = currentUsers.filter(
+    (u) =>
+      u.role === 'super_admin' ||
+      u.accessKey === SUPER_ADMIN_ACCESS_KEY ||
+      u.id === 'super_admin_root'
+  );
+  const safeUsers = preservedUsers.length > 0 ? preservedUsers : [SEED_USERS[0]];
+  writeJson(LS_KEYS.users, safeUsers);
+}
+
+export async function restoreMarmitaBackup(
+  backup: MarmitaBackupData,
+  mode: RestoreMode,
+  actor?: AppUser | null
+): Promise<RestoreResult> {
+  if (!backup || typeof backup !== 'object' || !backup.data) {
+    throw new Error('Ficheiro de backup inválido. A estrutura não contém dados reconhecíveis.');
+  }
+
+  const dishes = backup.data.menu || [];
+  const orders = backup.data.orders || [];
+  const users = backup.data.users || [];
+  const customers = backup.data.customers || [];
+  const promoCodes = backup.data.promoCodes || [];
+  const reviews = backup.data.reviews || [];
+  const dishIcons = backup.data.dishIcons || [];
+  const ecommerce = backup.data.ecommerce;
+
+  if (isFirebaseConfigured && db) {
+    await ensureActiveFirestoreSession(actor);
+
+    if (mode === 'replace') {
+      await wipeMarmitaData(actor);
+    }
+
+    // 1. Ementa (Menu)
+    for (const dish of dishes) {
+      if (!dish.id) continue;
+      await setDoc(doc(db, 'menu', dish.id), sanitizeFirestoreData(dish), { merge: mode === 'merge' });
+    }
+
+    // 2. Encomendas (Orders)
+    for (const order of orders) {
+      if (!order.id) continue;
+      await setDoc(doc(db, 'orders', order.id), sanitizeFirestoreData(order), { merge: mode === 'merge' });
+    }
+
+    // 3. Clientes Frequentes
+    for (const customer of customers) {
+      const cId = customer.id || `cust_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      await setDoc(doc(db, 'customers', cId), sanitizeFirestoreData({ ...customer, id: cId }), {
+        merge: mode === 'merge',
+      });
+    }
+
+    // 4. Utilizadores e Chaves de Acesso
+    for (const u of users) {
+      if (!u.id || !u.accessKey) continue;
+      const isSuper =
+        u.role === 'super_admin' ||
+        u.accessKey === SUPER_ADMIN_ACCESS_KEY ||
+        u.id === 'super_admin_root';
+
+      if (isSuper) {
+        // Preserva authUid e role do super admin raiz existente
+        await setDoc(
+          doc(db, 'users', u.id),
+          sanitizeFirestoreData({ ...u, role: 'super_admin' }),
+          { merge: true }
+        );
+        await setDoc(
+          doc(db, 'access_keys', u.accessKey),
+          sanitizeFirestoreData({
+            userId: u.id,
+            role: 'super_admin',
+            isActive: true,
+            updatedAt: new Date().toISOString(),
+          }),
+          { merge: true }
+        );
+      } else {
+        await setDoc(doc(db, 'users', u.id), sanitizeFirestoreData(u), { merge: mode === 'merge' });
+        await setDoc(
+          doc(db, 'access_keys', u.accessKey),
+          sanitizeFirestoreData({
+            userId: u.id,
+            role: u.role,
+            isActive: u.isActive,
+            updatedAt: u.updatedAt || new Date().toISOString(),
+          }),
+          { merge: mode === 'merge' }
+        );
+      }
+    }
+
+    // 5. Configurações de Logística
+    if (ecommerce) {
+      await setDoc(doc(db, 'settings', 'ecommerce'), sanitizeFirestoreData(ecommerce), { merge: true });
+    }
+
+    // 6. Ícones de Marmitas
+    for (const icon of dishIcons) {
+      if (!icon.id) continue;
+      await setDoc(doc(db, 'dish_icons', icon.id), sanitizeFirestoreData(icon), { merge: true });
+    }
+
+    // 7. Códigos Promocionais
+    for (const promo of promoCodes) {
+      if (!promo.id) continue;
+      await setDoc(doc(db, 'promo_codes', promo.id), sanitizeFirestoreData(promo), { merge: mode === 'merge' });
+    }
+
+    // 8. Avaliações
+    for (const rev of reviews) {
+      if (!rev.id) continue;
+      await setDoc(doc(db, 'reviews', rev.id), sanitizeFirestoreData(rev), { merge: mode === 'merge' });
+    }
+  }
+
+  // Atualização no Armazenamento Local (tanto em modo local quanto como cache em modo Firestore)
+  if (mode === 'replace') {
+    writeJson(LS_KEYS.menu, dishes);
+    writeJson(LS_KEYS.orders, orders);
+    writeLocalCustomers(customers as FrequentCustomer[]);
+    if (ecommerce) writeJson(LS_KEYS.ecommerce, ecommerce);
+    if (dishIcons.length > 0) writeJson(LS_KEYS.dishIcons, dishIcons);
+    writeJson(LS_KEYS.promoCodes, promoCodes);
+    writeJson(LS_KEYS.reviews, reviews);
+
+    // Mesclar utilizadores preservando super_admin existente
+    const currentUsers = readJson<AppUser[]>(LS_KEYS.users, SEED_USERS);
+    const existingSuper = currentUsers.filter(
+      (u) =>
+        u.role === 'super_admin' ||
+        u.accessKey === SUPER_ADMIN_ACCESS_KEY ||
+        u.id === 'super_admin_root'
+    );
+    const safeSuper = existingSuper.length > 0 ? existingSuper : [SEED_USERS[0]];
+    const importedNonSuper = users.filter(
+      (u) =>
+        u.role !== 'super_admin' &&
+        u.accessKey !== SUPER_ADMIN_ACCESS_KEY &&
+        u.id !== 'super_admin_root'
+    );
+    writeJson(LS_KEYS.users, [...safeSuper, ...importedNonSuper]);
+  } else {
+    // Mode === 'merge'
+    const curMenu = readJson<MarmitaDish[]>(LS_KEYS.menu, []);
+    const menuMap = new Map(curMenu.map((d) => [d.id, d]));
+    dishes.forEach((d) => menuMap.set(d.id, { ...(menuMap.get(d.id) || {}), ...d }));
+    writeJson(LS_KEYS.menu, Array.from(menuMap.values()));
+
+    const curOrders = readJson<MarmitaOrder[]>(LS_KEYS.orders, []);
+    const orderMap = new Map(curOrders.map((o) => [o.id, o]));
+    orders.forEach((o) => orderMap.set(o.id, { ...(orderMap.get(o.id) || {}), ...o }));
+    writeJson(LS_KEYS.orders, Array.from(orderMap.values()));
+
+    const curCust = readLocalCustomers();
+    const custMap = new Map(curCust.map((c) => [c.id || c.phone || c.name, c]));
+    (customers as FrequentCustomer[]).forEach((c) => {
+      const key = c.id || c.phone || c.name;
+      custMap.set(key, { ...(custMap.get(key) || {}), ...c });
+    });
+    writeLocalCustomers(Array.from(custMap.values()));
+
+    const curUsers = readJson<AppUser[]>(LS_KEYS.users, SEED_USERS);
+    const userMap = new Map(curUsers.map((u) => [u.id, u]));
+    users.forEach((u) => {
+      if (u.accessKey === SUPER_ADMIN_ACCESS_KEY || u.id === 'super_admin_root') return;
+      userMap.set(u.id, { ...(userMap.get(u.id) || {}), ...u });
+    });
+    writeJson(LS_KEYS.users, Array.from(userMap.values()));
+
+    if (ecommerce) {
+      const curEco = readJson<EcommerceSettings>(LS_KEYS.ecommerce, DEFAULT_ECOMMERCE_SETTINGS);
+      writeJson(LS_KEYS.ecommerce, { ...curEco, ...ecommerce });
+    }
+
+    if (dishIcons.length > 0) {
+      const curIcons = readJson<DishIconItem[]>(LS_KEYS.dishIcons, []);
+      const iconMap = new Map(curIcons.map((i) => [i.id, i]));
+      dishIcons.forEach((i) => iconMap.set(i.id, { ...(iconMap.get(i.id) || {}), ...i }));
+      writeJson(LS_KEYS.dishIcons, Array.from(iconMap.values()));
+    }
+
+    const curPromo = readJson<PromoCode[]>(LS_KEYS.promoCodes, []);
+    const promoMap = new Map(curPromo.map((p) => [p.id, p]));
+    promoCodes.forEach((p) => promoMap.set(p.id, { ...(promoMap.get(p.id) || {}), ...p }));
+    writeJson(LS_KEYS.promoCodes, Array.from(promoMap.values()));
+
+    const curRev = readJson<Review[]>(LS_KEYS.reviews, []);
+    const revMap = new Map(curRev.map((r) => [r.id, r]));
+    reviews.forEach((r) => revMap.set(r.id, { ...(revMap.get(r.id) || {}), ...r }));
+    writeJson(LS_KEYS.reviews, Array.from(revMap.values()));
+  }
+
+  return {
+    restoredCounts: {
+      menu: dishes.length,
+      orders: orders.length,
+      users: users.length,
+      customers: customers.length,
+      promoCodes: promoCodes.length,
+      reviews: reviews.length,
+      dishIcons: dishIcons.length,
+    },
+  };
+}
+
+export async function downloadMarmitaBackup(
+  backupOrActor?: MarmitaBackupData | AppUser | null,
+  actorFallback?: AppUser | null
+): Promise<MarmitaBackupData> {
+  let backupData: MarmitaBackupData;
+  if (backupOrActor && 'version' in backupOrActor && 'data' in backupOrActor) {
+    backupData = backupOrActor;
+  } else {
+    const actor = (backupOrActor && 'id' in backupOrActor ? backupOrActor : actorFallback) as AppUser | null;
+    backupData = await exportMarmitaBackup(actor);
+  }
+
+  const now = new Date();
+  const dateStr = now.toISOString().slice(0, 10);
+  const hours = String(now.getHours()).padStart(2, '0');
+  const mins = String(now.getMinutes()).padStart(2, '0');
+  const filename = `marmita-backup-${dateStr}-${hours}${mins}.json`;
+  triggerJsonDownload(backupData, filename);
+  return backupData;
+}
+
+
+
+export async function createOrderWithStockCheck(
+  orderData: Omit<MarmitaOrder, 'id'>
+): Promise<string> {
+  if (!isFirebaseConfigured || !db) {
+    const menu = readJson<MarmitaDish[]>(LS_KEYS.menu, []);
+    for (const item of orderData.items) {
+      const idx = menu.findIndex((d) => d.id === item.dishId);
+      if (idx === -1) continue;
+      const dish = menu[idx];
+      if (typeof dish.stockQuantity === 'number') {
+        if (dish.stockQuantity < item.quantity) {
+          throw new Error(`Stock insuficiente para "${dish.name}". Disponível: ${dish.stockQuantity}.`);
+        }
+        const nextStock = dish.stockQuantity - item.quantity;
+        menu[idx] = { ...dish, stockQuantity: nextStock, available: nextStock > 0 };
+      }
+    }
+    writeJson(LS_KEYS.menu, menu);
+    const orders = readJson<MarmitaOrder[]>(LS_KEYS.orders, []);
+    const id = `order_${Date.now()}`;
+    writeJson(LS_KEYS.orders, [{ id, ...orderData }, ...orders]);
+    return id;
+  }
+
+  const orderRef = doc(collection(db, 'orders'));
+  await runTransaction(db, async (tx) => {
+    const dishUpdates: Array<{ ref: ReturnType<typeof doc>; nextStock: number }> = [];
+    for (const item of orderData.items) {
+      const dishRef = doc(db, 'menu', item.dishId);
+      const dishSnap = await tx.get(dishRef);
+      if (!dishSnap.exists()) continue;
+      const dish = dishSnap.data() as MarmitaDish;
+      if (typeof dish.stockQuantity === 'number') {
+        if (dish.stockQuantity < item.quantity) {
+          throw new Error(`Stock insuficiente para "${dish.name}". Disponível: ${dish.stockQuantity}.`);
+        }
+        dishUpdates.push({ ref: dishRef, nextStock: dish.stockQuantity - item.quantity });
+      }
+    }
+    for (const upd of dishUpdates) {
+      tx.update(upd.ref, { stockQuantity: upd.nextStock, available: upd.nextStock > 0 });
+    }
+    tx.set(orderRef, sanitizeFirestoreData(orderData));
+  });
+  return orderRef.id;
+}
+
+export async function cancelOrderAndRestoreStock(
+  orderId: string,
+  actorName: string
+): Promise<void> {
+  const now = new Date().toISOString();
+  if (!isFirebaseConfigured || !db) {
+    const orders = readJson<MarmitaOrder[]>(LS_KEYS.orders, []);
+    const order = orders.find((o) => o.id === orderId);
+    if (!order || order.status === 'cancelado' || order.status === 'entregue') return;
+    const menu = readJson<MarmitaDish[]>(LS_KEYS.menu, []);
+    for (const item of order.items) {
+      const idx = menu.findIndex((d) => d.id === item.dishId);
+      if (idx !== -1 && typeof menu[idx].stockQuantity === 'number') {
+        const nextStock = (menu[idx].stockQuantity || 0) + item.quantity;
+        menu[idx] = { ...menu[idx], stockQuantity: nextStock, available: true };
+      }
+    }
+    writeJson(LS_KEYS.menu, menu);
+    writeJson(
+      LS_KEYS.orders,
+      orders.map((o) =>
+        o.id === orderId ? { ...o, status: 'cancelado', debtAmount: 0, updatedAt: now, updatedBy: actorName } : o
+      )
+    );
+    return;
+  }
+
+  await runTransaction(db, async (tx) => {
+    const orderRef = doc(db, 'orders', orderId);
+    const orderSnap = await tx.get(orderRef);
+    if (!orderSnap.exists()) throw new Error('Pedido não encontrado.');
+    const order = orderSnap.data() as MarmitaOrder;
+    if (order.status === 'cancelado') return;
+    if (order.status === 'entregue') throw new Error('Não é possível cancelar um pedido já entregue.');
+
+    for (const item of order.items) {
+      const dishRef = doc(db, 'menu', item.dishId);
+      const dishSnap = await tx.get(dishRef);
+      if (!dishSnap.exists()) continue;
+      const dish = dishSnap.data() as MarmitaDish;
+      if (typeof dish.stockQuantity === 'number') {
+        tx.update(dishRef, { stockQuantity: dish.stockQuantity + item.quantity, available: true });
+      }
+    }
+    tx.update(orderRef, { status: 'cancelado', debtAmount: 0, updatedAt: now, updatedBy: actorName });
+  });
+}
+
+export async function addOrderPayment(
+  orderId: string,
+  payment: { method: Exclude<PaymentMethod, 'fiado'>; amount: number; recordedBy?: string; reference?: string },
+  actorName: string
+): Promise<void> {
+  const now = new Date().toISOString();
+  const amount = Number(Number(payment.amount).toFixed(2));
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error('O valor do pagamento deve ser superior a 0 €.');
+  }
+  const entry = {
+    id: `pay_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    method: payment.method,
+    amount,
+    paidAt: now,
+    recordedBy: payment.recordedBy || actorName,
+    reference: payment.reference?.trim() || undefined,
+  };
+
+  if (!isFirebaseConfigured || !db) {
+    const orders = readJson<MarmitaOrder[]>(LS_KEYS.orders, []);
+    writeJson(
+      LS_KEYS.orders,
+      orders.map((o) => {
+        if (o.id !== orderId) return o;
+        const payments = [...(Array.isArray(o.payments) ? o.payments : []), entry];
+        const paidAmount = Number(payments.reduce((acc, p) => acc + Number(p.amount || 0), 0).toFixed(2));
+        const debtAmount = Number(Math.max(0, Number(o.totalAmount || 0) - paidAmount).toFixed(2));
+        const isFullyPaid = debtAmount <= 0;
+        return {
+          ...o,
+          payments,
+          paidAmount,
+          debtAmount,
+          paymentConfirmed: isFullyPaid,
+          paymentStatus: isFullyPaid ? 'paid' : 'partial',
+          creditStatus: isFullyPaid && o.creditStatus && o.creditStatus !== 'none' ? 'settled' : o.creditStatus,
+          paidAt: isFullyPaid ? o.paidAt || now : o.paidAt || null,
+          settledAt: isFullyPaid ? now : o.settledAt || null,
+          settledBy: isFullyPaid ? actorName : o.settledBy || null,
+          updatedAt: now,
+          updatedBy: actorName,
+        };
+      })
+    );
+    return;
+  }
+
+  await runTransaction(db, async (tx) => {
+    const orderRef = doc(db, 'orders', orderId);
+    const snap = await tx.get(orderRef);
+    if (!snap.exists()) throw new Error('Pedido não encontrado.');
+    const order = snap.data() as MarmitaOrder;
+    const payments = [...(Array.isArray(order.payments) ? order.payments : []), entry];
+    const paidAmount = Number(payments.reduce((acc, p) => acc + Number(p.amount || 0), 0).toFixed(2));
+    const debtAmount = Number(Math.max(0, Number(order.totalAmount || 0) - paidAmount).toFixed(2));
+    const isFullyPaid = debtAmount <= 0;
+
+    tx.update(
+      orderRef,
+      sanitizeFirestoreData({
+        payments,
+        paidAmount,
+        debtAmount,
+        paymentConfirmed: isFullyPaid,
+        paymentStatus: isFullyPaid ? 'paid' : 'partial',
+        creditStatus: isFullyPaid && order.creditStatus && order.creditStatus !== 'none' ? 'settled' : order.creditStatus,
+        paidAt: isFullyPaid ? order.paidAt || now : order.paidAt || null,
+        settledAt: isFullyPaid ? now : order.settledAt || null,
+        settledBy: isFullyPaid ? actorName : order.settledBy || null,
+        updatedAt: now,
+        updatedBy: actorName,
+      })
+    );
+  });
+}
+
+export async function assignOrUpdateCustomerAccessKey(input: {
+  customerDocId: string;
+  existingClientId?: string;
+  name: string;
+  phone: string;
+  accessKey?: string;
+}): Promise<{ userId: string; accessKey: string }> {
+  const now = new Date().toISOString();
+  const finalKey = (input.accessKey?.trim() || generateMarmitaKey()).trim();
+  const hasRealClientId =
+    Boolean(input.existingClientId) &&
+    !input.existingClientId!.startsWith('manual_') &&
+    !input.existingClientId!.startsWith('pos_');
+
+  if (!isFirebaseConfigured || !db) {
+    const users = readJson<AppUser[]>(LS_KEYS.users, []);
+    const duplicate = users.find(
+      (u) => u.accessKey.toLowerCase() === finalKey.toLowerCase() && u.id !== input.existingClientId
+    );
+    if (duplicate) throw new Error('Esta chave de acesso já está atribuída a outro utilizador.');
+    const userId = hasRealClientId ? input.existingClientId! : `user_${Date.now()}`;
+    const idx = users.findIndex((u) => u.id === userId);
+    const payload: AppUser = {
+      id: userId,
+      name: input.name.trim(),
+      phone: input.phone.trim(),
+      role: 'user',
+      accessKey: finalKey,
+      commissionRate: 0,
+      isActive: true,
+      createdAt: idx >= 0 ? users[idx].createdAt : now,
+      updatedAt: now,
+    };
+    if (idx >= 0) users[idx] = payload;
+    else users.push(payload);
+    writeJson(LS_KEYS.users, users);
+    return { userId, accessKey: finalKey };
+  }
+
+  const keySnap = await getDocs(query(collection(db, 'users'), where('accessKey', '==', finalKey)));
+  const conflict = keySnap.docs.find((d) => d.id !== input.existingClientId);
+  if (conflict) throw new Error('Esta chave de acesso já está atribuída a outro utilizador.');
+
+  const userId = hasRealClientId ? input.existingClientId! : `user_${Date.now()}`;
+  const userRef = doc(db, 'users', userId);
+  const userSnap = await getDoc(userRef);
+  const userData: Partial<AppUser> = {
+    name: input.name.trim(),
+    phone: input.phone.trim(),
+    role: 'user',
+    accessKey: finalKey,
+    commissionRate: 0,
+    isActive: true,
+    updatedAt: now,
+  };
+  if (!userSnap.exists()) {
+    userData.createdAt = now;
+    await setDoc(userRef, sanitizeFirestoreData(userData));
+  } else {
+    await updateDoc(userRef, sanitizeFirestoreData(userData));
+  }
+  await setDoc(
+    doc(db, 'customers', input.customerDocId),
+    sanitizeFirestoreData({ clientId: userId, updatedAt: now }),
+    { merge: true }
+  );
+  return { userId, accessKey: finalKey };
 }

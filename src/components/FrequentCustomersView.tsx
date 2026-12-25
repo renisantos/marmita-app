@@ -1,16 +1,36 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { doc, setDoc, Timestamp } from 'firebase/firestore';
-import { db } from '../services/firebase';
+import { db, isFirebaseConfigured } from '../services/firebase';
 import {
   buildAggregatedFrequentCustomers,
   buildCustomerDocId,
   subscribeFrequentCustomersDocs,
+  readLocalCustomers,
+  writeLocalCustomers,
+  deleteFrequentCustomer,
   type FrequentCustomer,
   areSameCustomer,
 } from '../utils/frequentCustomers';
 import { sanitizeFirestoreData } from '../utils/firestoreSanitize';
 import { ensureActiveFirestoreSession } from '../services/sessionAuth';
-import { Search, Phone, MapPin, Edit2, ShoppingBag, X, UserPlus, HandCoins, AlertTriangle, History, CheckCircle2, FileText, Check, Truck } from 'lucide-react';
+import {
+  Search,
+  Phone,
+  MapPin,
+  Edit2,
+  ShoppingBag,
+  X,
+  UserPlus,
+  HandCoins,
+  AlertTriangle,
+  History,
+  CheckCircle2,
+  FileText,
+  Check,
+  Truck,
+  Trash2,
+  Loader2,
+} from 'lucide-react';
 import { formatEur, formatDateTimePt, isOrderSettled, isOrderOpenCredit, isCreditOverdue, ORDER_STATUS_META } from '../utils/format';
 import { OrderReceiptModal } from './OrderReceiptModal';
 import { settleCreditOrder } from '../services/dataService';
@@ -25,7 +45,7 @@ interface Props {
 }
 
 export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onSelectCustomerForOrder }) => {
-  const { user } = useAuth();
+  const { user, isSuperAdmin } = useAuth();
   const { showToast } = useToast();
 
   const [customerDocs, setCustomerDocs] = useState<FrequentCustomer[]>([]);
@@ -33,6 +53,8 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
   const [search, setSearch] = useState('');
   const [creditFilter, setCreditFilter] = useState<'all' | 'with_credit'>('all');
   const [editingCustomer, setEditingCustomer] = useState<FrequentCustomer | null>(null);
+  const [customerToDelete, setCustomerToDelete] = useState<FrequentCustomer | null>(null);
+  const [isDeletingCustomer, setIsDeletingCustomer] = useState(false);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [selectedHistoryCustomer, setSelectedHistoryCustomer] = useState<FrequentCustomer | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<MarmitaOrder | null>(null);
@@ -106,7 +128,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
         clientId: editingCustomer.clientId,
         name: editingCustomer.name,
       });
-    if (!docId || !db) return;
+    if (!docId) return;
 
     try {
       await ensureActiveFirestoreSession(user);
@@ -119,13 +141,67 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
         notes: (editingCustomer.notes || '').trim(),
         updatedAt: new Date().toISOString(),
       });
-      await setDoc(doc(db, 'customers', docId), payload, { merge: true });
-      showToast('Dados do cliente atualizados!', 'success');
+
+      if (isFirebaseConfigured && db) {
+        await setDoc(doc(db, 'customers', docId), payload, { merge: true });
+      }
+
+      // Sincronização em modo local
+      const current = readLocalCustomers();
+      const idx = current.findIndex(
+        (c) => (c.id || buildCustomerDocId(c)) === docId || areSameCustomer(c, editingCustomer)
+      );
+      if (idx >= 0) {
+        const next = [...current];
+        next[idx] = { ...next[idx], ...payload, id: docId };
+        writeLocalCustomers(next);
+      } else {
+        writeLocalCustomers([{ ...editingCustomer, ...payload, id: docId }, ...current]);
+      }
+
+      // Atualiza estado local imediatamente para refletir na lista
+      setCustomerDocs((prev) => {
+        const existingIdx = prev.findIndex(
+          (c) => (c.id || buildCustomerDocId(c)) === docId || areSameCustomer(c, editingCustomer)
+        );
+        if (existingIdx >= 0) {
+          const next = [...prev];
+          next[existingIdx] = { ...next[existingIdx], ...payload, id: docId };
+          return next;
+        }
+        return [{ ...editingCustomer, ...payload, id: docId }, ...prev];
+      });
+
+      showToast('Ficha de cliente atualizada com sucesso!', 'success');
       setEditingCustomer(null);
     } catch (err) {
       console.error('[FrequentCustomersView] Erro ao editar cliente:', err);
       const msg = err instanceof Error ? err.message : 'Erro ao atualizar dados do cliente.';
       showToast(msg, 'error');
+    }
+  };
+
+  const handleConfirmDeleteCustomer = async () => {
+    if (!customerToDelete || !isSuperAdmin) return;
+    setIsDeletingCustomer(true);
+    const target = customerToDelete;
+
+    try {
+      // 1. Atualizar imediatamente o estado local para atualização instantânea dos contadores e saldo
+      setCustomerDocs((prev) => prev.filter((d) => !areSameCustomer(d, target) && d.id !== target.id));
+      setSelfOrders((prev) => prev.filter((o) => !areSameCustomer(target, o)));
+
+      // 2. Persistir eliminação no Firestore e no armazenamento local
+      await deleteFrequentCustomer(target, { deleteAssociatedOrders: true, actor: user });
+
+      showToast(`Cliente "${target.name}" eliminado com sucesso!`, 'info');
+      setCustomerToDelete(null);
+    } catch (err) {
+      console.error('[FrequentCustomersView] Erro ao eliminar cliente:', err);
+      const msg = err instanceof Error ? err.message : 'Erro ao eliminar cliente.';
+      showToast(msg, 'error');
+    } finally {
+      setIsDeletingCustomer(false);
     }
   };
 
@@ -349,35 +425,49 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedHistoryCustomer(c)}
-                    className="py-1.5 px-1.5 text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap min-w-0"
-                    title="Ver Histórico Completo de Pedidos"
-                  >
-                    <History size={12} className="shrink-0" />
-                    <span className="truncate">Histórico</span>
-                  </button>
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
+                  <div className={`grid ${isSuperAdmin ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5`}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedHistoryCustomer(c)}
+                      className="py-1.5 px-2 text-[11px] font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap min-w-0"
+                      title="Ver Histórico Completo de Pedidos"
+                    >
+                      <History size={12} className="shrink-0 text-slate-500 dark:text-slate-400" />
+                      <span>Histórico</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setEditingCustomer(c)}
-                    className="py-1.5 px-1.5 text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap min-w-0"
-                    title="Editar Ficha"
-                  >
-                    <Edit2 size={12} className="shrink-0" />
-                    <span className="truncate">Editar</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingCustomer(c)}
+                      className="py-1.5 px-2 text-[11px] font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap min-w-0"
+                      title="Editar Ficha"
+                    >
+                      <Edit2 size={12} className="shrink-0 text-slate-500 dark:text-slate-400" />
+                      <span>Editar</span>
+                    </button>
+
+                    {isSuperAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomerToDelete(c)}
+                        className="py-1.5 px-2 text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap min-w-0"
+                        title="Eliminar Cliente da Base de Dados"
+                      >
+                        <Trash2 size={12} className="shrink-0 text-rose-500" />
+                        <span>Apagar</span>
+                      </button>
+                    )}
+                  </div>
 
                   <button
                     type="button"
                     onClick={() => onSelectCustomerForOrder(c)}
-                    className="py-1.5 px-1.5 text-[11px] sm:text-xs font-extrabold text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl flex items-center justify-center gap-1 shadow-xs transition-colors cursor-pointer whitespace-nowrap min-w-0"
+                    className="w-full py-2 px-3 text-xs font-black text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
                     title="Criar Novo Pedido para este Cliente"
                   >
-                    <ShoppingBag size={12} className="shrink-0" />
-                    <span className="truncate">+ Pedido</span>
+                    <ShoppingBag size={13} className="shrink-0" />
+                    <span>+ Pedido</span>
                   </button>
                 </div>
               </div>
@@ -477,9 +567,10 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
             </div>
             <form onSubmit={handleSaveEdit} className="space-y-3 text-xs">
               <div>
-                <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Nome</label>
+                <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Nome Completo *</label>
                 <input
                   type="text"
+                  required
                   value={editingCustomer.name}
                   onChange={(e) => setEditingCustomer({ ...editingCustomer, name: e.target.value })}
                   className="w-full p-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 font-bold"
@@ -495,9 +586,10 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
                 />
               </div>
               <div>
-                <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Morada</label>
+                <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Morada Completa</label>
                 <input
                   type="text"
+                  placeholder="ex: Rua Principal 5, 2º Dto"
                   value={editingCustomer.lastAddress || ''}
                   onChange={(e) => setEditingCustomer({ ...editingCustomer, lastAddress: e.target.value })}
                   className="w-full p-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800"
@@ -508,6 +600,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
                   <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Código Postal</label>
                   <input
                     type="text"
+                    placeholder="2780-000"
                     value={editingCustomer.lastPostalCode || ''}
                     onChange={(e) => setEditingCustomer({ ...editingCustomer, lastPostalCode: e.target.value })}
                     className="w-full p-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 font-mono tabular-nums"
@@ -517,6 +610,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
                   <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Localidade</label>
                   <input
                     type="text"
+                    placeholder="Oeiras"
                     value={editingCustomer.lastCity || ''}
                     onChange={(e) => setEditingCustomer({ ...editingCustomer, lastCity: e.target.value })}
                     className="w-full p-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800"
@@ -524,16 +618,17 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
                 </div>
               </div>
               <div>
-                <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Notas Fixas</label>
+                <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Notas / Preferências</label>
                 <textarea
                   value={editingCustomer.notes || ''}
                   onChange={(e) => setEditingCustomer({ ...editingCustomer, notes: e.target.value })}
                   className="w-full p-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800"
                   rows={2}
+                  placeholder="ex: Prefere pagar no final do mês, etc."
                 />
               </div>
               <button type="submit" className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors cursor-pointer">
-                Salvar Alterações
+                Guardar Alterações
               </button>
             </form>
           </div>
@@ -698,6 +793,69 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
           order={receiptOrder}
           onClose={() => setReceiptOrder(null)}
         />
+      )}
+
+      {/* Modal de Confirmação de Eliminação de Cliente (Super Admin) */}
+      {customerToDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200 not-italic">
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/60 p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-3 rounded-2xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 shrink-0">
+                <AlertTriangle className="h-6 w-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  Eliminar Cliente Frequente
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                  Tem a certeza que deseja eliminar a ficha de <strong className="text-slate-900 dark:text-white">{customerToDelete.name}</strong>?
+                </p>
+              </div>
+            </div>
+
+            {/* Caixa de Aviso de Pedidos e Fiado */}
+            {((customerToDelete.ordersCount || 0) > 0 || (customerToDelete.openCreditAmount || 0) > 0) && (
+              <div className="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 text-xs space-y-1.5">
+                <span className="font-extrabold text-rose-800 dark:text-rose-300 block">
+                  Aviso de impacto:
+                </span>
+                {(customerToDelete.ordersCount || 0) > 0 && (
+                  <p className="text-rose-700 dark:text-rose-400 tabular-nums">
+                    • Este cliente tem <strong>{customerToDelete.ordersCount}</strong> {customerToDelete.ordersCount === 1 ? 'pedido registado' : 'pedidos registados'}.
+                  </p>
+                )}
+                {(customerToDelete.openCreditAmount || 0) > 0 && (
+                  <p className="text-rose-700 dark:text-rose-400 font-bold tabular-nums">
+                    • Possui um saldo devedor em "Fiado" de <strong className="underline">{formatEur(customerToDelete.openCreditAmount || 0)}</strong> pendente.
+                  </p>
+                )}
+                <p className="text-[11px] text-rose-600 dark:text-rose-400/90 pt-1">
+                  A eliminação removerá o registo e atualizará imediatamente o saldo global de fiado em aberto e contadores.
+                </p>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                disabled={isDeletingCustomer}
+                onClick={() => setCustomerToDelete(null)}
+                className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingCustomer}
+                onClick={handleConfirmDeleteCustomer}
+                className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-xs font-bold text-white shadow-md shadow-rose-600/20 transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                {isDeletingCustomer ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                <span>{isDeletingCustomer ? 'A Eliminar...' : 'Sim, Eliminar Cliente'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
