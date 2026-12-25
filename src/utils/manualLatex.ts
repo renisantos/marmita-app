@@ -4,7 +4,7 @@ export interface ManualMockup {
   id: string;
   title: string;
   caption: string;
-  screen: 'login_key' | 'stock_grid' | 'customer_key' | 'kitchen_queue' | 'courier_route' | 'credit_ledger';
+  screen: 'admin_dashboard' | 'login_key' | 'stock_grid' | 'customer_key' | 'kitchen_queue' | 'courier_route' | 'credit_ledger';
 }
 
 export interface ManualSection {
