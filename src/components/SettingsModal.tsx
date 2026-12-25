@@ -954,8 +954,8 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                       </div>
                   </div>
                     </div>
-                  </section>
                   )}
+                  </section>
                 </>
               )}
 
