@@ -953,8 +953,11 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                         </p>
                       </div>
                   </div>
+                    </div>
                 </section>
               </>
+            )}
+
             )}
 
           {activeTab === 'keys' && canEditSettings && (
