@@ -164,7 +164,45 @@ export const MANUAL_SPECS: Record<ManualRole, ManualSpec> = {
         title: 'Critério de Marcação como Pronto',
         paragraphs: ['Só marque Pronto após embalagem fechada, etiqueta/código conferido e validação de extras.'],
       },
-    ],
+        {
+          title: 'SLA, Prioridades e Exceções (Alergénios e Cancelamentos)',
+          paragraphs: [
+            'A fila KDS deve seguir a janela de entrega e a prioridade de confeção, mantendo rastreabilidade térmica e separação rigorosa de alergénios.',
+          ],
+          table: {
+            headers: ['Estado KDS', 'SLA Alvo', 'Ação Obrigatória'],
+            rows: [
+              ['recebido', '≤ 3 min', 'Confirmar itens, alergénios e tipo de embalagem'],
+              ['em_preparo', 'Conforme prato', 'Atualizar lote e validar porções/extras'],
+              ['pronto', '≤ 2 min antes da saída', 'Selar, etiquetar com código e avisar expedição'],
+            ],
+          },
+          bullets: [
+            'Alergénios críticos: separar utensílios e destacar aviso visível na tampa.',
+            'Rutura de ingrediente: escalar para Admin antes de substituir pratos.',
+            'Cancelamento após início: registar motivo e aguardar validação do Controller.',
+          ],
+          mockups: [
+            {
+              id: 'kitchen-stock-grid',
+              title: 'Controlo de Stock e Embalagens',
+              caption: 'Monitorização de insumos críticos durante o turno.',
+              screen: 'stock_grid',
+            },
+          ],
+        },
+        {
+          title: 'Checklist de Abertura, Troca de Turno e Fecho',
+          paragraphs: [
+            'Garante o alinhamento entre consumo real de insumos e encomendas concluídas.',
+          ],
+          steps: [
+            'Conferir marmitas, selos térmicos e ingredientes críticos na abertura.',
+            'Rever pedidos em aberto, alterações e devoluções na troca de turno.',
+            'Registar quebras/sobras e comunicar divergências ao Controller no fecho.',
+          ],
+        },
+      ],
   },
   courier: {
     role: 'courier',
@@ -190,7 +228,34 @@ export const MANUAL_SPECS: Record<ManualRole, ManualSpec> = {
         title: 'Incidências e Devoluções',
         paragraphs: ['Se o cliente não atender ou recusar, não marque Entregue sem aviso prévio à gestão.'],
       },
-    ],
+        {
+          title: 'Zonas, Cobrança na Entrega e Escalonamento',
+          paragraphs: [
+            'Antes da partida, confirme zona, código postal, trocos necessários e pedidos com pagamento pendente ou conta corrente.',
+          ],
+          table: {
+            headers: ['Cenário em Rota', 'Critério', 'Procedimento'],
+            rows: [
+              ['Cliente ausente', '2 tentativas / 10 min', 'Registar ocorrência e contactar Admin'],
+              ['Divergência de valor', 'Total ≠ recibo', 'Não encerrar sem validação do Controller'],
+              ['Avaria no transporte', 'Embalagem violada', 'Fotografar, isolar e acionar substituição'],
+            ],
+          },
+          steps: [
+            'Agrupar entregas por proximidade e janela horária para cumprir o SLA.',
+            'Confirmar meio de pagamento (numerário, MB Way ou referência) antes de concluir.',
+            'Entregar comprovativos e valores cobrados no fecho de rota.',
+          ],
+          mockups: [
+            {
+              id: 'courier-credit-ledger',
+              title: 'Conferência de Saldos e Liquidações',
+              caption: 'Cruzamento entre entregas concluídas e valores em aberto.',
+              screen: 'credit_ledger',
+            },
+          ],
+        },
+      ],
   },
   controller: {
     role: 'controller',
@@ -247,7 +312,34 @@ export const MANUAL_SPECS: Record<ManualRole, ManualSpec> = {
           },
         ],
       },
-    ],
+        {
+          title: 'Regras de Entrega, Takeaway, Mínimos e Recibos',
+          paragraphs: [
+            'O total final depende da zona de entrega, do pedido mínimo exigido, de eventuais janelas/acréscimos noturnos e do limiar de entrega grátis.',
+          ],
+          table: {
+            headers: ['Parâmetro', 'Efeito no Checkout', 'Nota'],
+            rows: [
+              ['Pedido mínimo', 'Bloqueia submissão', 'Varia consoante a zona'],
+              ['Acréscimo noturno', 'Ajusta taxa', 'Aplica-se apenas no horário ativo'],
+              ['Entrega grátis', 'Anula portes', 'Ativa quando subtotal ≥ limiar'],
+            ],
+          },
+          bullets: [
+            'Acompanhe o estado até à confirmação de saída ou recolha em takeaway.',
+            'Guarde o código da encomenda e o comprovativo para consultas de histórico.',
+            'Em caso de erro de morada ou alergénio, contacte o suporte antes da saída.',
+          ],
+          mockups: [
+            {
+              id: 'client-courier-route',
+              title: 'Acompanhamento de Rota',
+              caption: 'Referência visual do fluxo de expedição até à entrega.',
+              screen: 'courier_route',
+            },
+          ],
+        },
+      ],
   },
 };
 
