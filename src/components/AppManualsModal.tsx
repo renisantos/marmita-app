@@ -14,80 +14,6 @@ interface ManualSection {
   tips: string[];
 }
 
-const MANUAL_SECTIONS: ManualSection[] = [
-  {
-    id: 'admin-overview',
-    role: 'admin',
-    title: 'Admin / Super Admin — Operação Completa',
-    subtitle: 'Ementa, Stock, Pedidos, Clientes Frequentes, Chaves de Acesso e Finanças.',
-    steps: [
-      'Ementa: cria e edita pratos (nome, categoria, preço, imagem, disponibilidade). Novos pratos entram automaticamente na sincronização de stock.',
-      'Stock: usa /stock para definir limites diários, alternar Ativo/Pausado, ajustar com -/+ e guardar alterações pendentes.',
-      'Pedidos: filtra por estado, pesquisa por código/cliente, agrupa por data e confirma pagamentos ou liquida fiado.',
-      'Clientes Frequentes: edita dados, associa ou gera accessKey com Gerar chave e valida duplicados antes de guardar.',
-    ],
-    tips: [
-      'Após um deploy no Firebase Hosting, faz Cmd + Shift + R (ou testa em janela anónima) para evitar cache antiga.',
-      'Revê saldos em aberto ("Fiado") antes do fecho diário.',
-    ],
-  },
-  {
-    id: 'kitchen-kds',
-    role: 'kitchen',
-    title: 'Cozinha (KDS) — Preparação e Baixa',
-    subtitle: 'Fluxo de produção diária sem ruído financeiro.',
-    steps: [
-      'Abre /kds para ver os pedidos ativos ordenados por prioridade/hora.',
-      'Confirma ingredientes e quantidades antes de iniciar o lote.',
-      'Atualiza o estado do prato/pedido assim que sair para embalagem.',
-    ],
-    tips: [
-      'Se um prato esgotar a meio do turno, avisa a administração para pausar ou zerar no Stock.',
-    ],
-  },
-  {
-    id: 'courier-route',
-    role: 'courier',
-    title: 'Estafeta — Rotas e Entregas',
-    subtitle: 'Sequência de entrega, moradas e confirmação.',
-    steps: [
-      'Abre /route para consultar as entregas atribuídas e respetivas zonas.',
-      'Confere notas de entrega, telefone e eventual troco/pagamento pendente antes de sair.',
-      'Regista a entrega concluída assim que o cliente receber.',
-    ],
-    tips: [
-      'Em caso de ausência ou recusa, regista a ocorrência e contacta a operação antes de marcar como cancelado.',
-    ],
-  },
-  {
-    id: 'controller-ops',
-    role: 'controller',
-    title: 'Controlador — Conferência e Fiado',
-    subtitle: 'Auditoria de pagamentos, recibos e divergências.',
-    steps: [
-      'Cruza pedidos entregues com pagamentos confirmados na vista de Pedidos.',
-      'Acompanha clientes com saldo em aberto e prazos de liquidação.',
-      'Exporta ou confere recibos em caso de contestação.',
-    ],
-    tips: [
-      'Evita alterar valores históricos sem registo de motivo na nota do pedido.',
-    ],
-  },
-  {
-    id: 'client-guide',
-    role: 'client',
-    title: 'Cliente — Acesso, Ementa e Pedidos',
-    subtitle: 'Como entrar com chave de acesso, montar o carrinho e acompanhar.',
-    steps: [
-      'Entra na LoginPage com a tua chave de acesso (ex.: MRM-...) fornecida pela equipa.',
-      'Explora a Ementa, respeitando quantidades disponíveis em stock, e adiciona ao Carrinho.',
-      'Revê morada, totais e acompanha o estado do pedido.',
-    ],
-    tips: [
-      'Se a chave não funcionar ou quiseres atualizar dados de entrega, pede uma nova associação à administração.',
-    ],
-  },
-];
 
 interface AppManualsModalProps {
   open: boolean;
@@ -252,22 +178,6 @@ export const AppManualsModal: React.FC<AppManualsModalProps> = ({
   };
 
   const [query, setQuery] = useState('');
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return MANUAL_SECTIONS.filter((sec) => {
-      const roleOk = role === 'all' || sec.role === role;
-      if (!roleOk) return false;
-      if (!q) return true;
-
-      return (
-        sec.title.toLowerCase().includes(q) ||
-        sec.subtitle.toLowerCase().includes(q) ||
-        sec.steps.some((s) => s.toLowerCase().includes(q)) ||
-        sec.tips.some((t) => t.toLowerCase().includes(q))
-      );
-    });
-  }, [role, query]);
 
   if (!open) return null;
 
