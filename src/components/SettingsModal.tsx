@@ -1,4 +1,5 @@
 import { AppManualsModal, ManualRole } from './AppManualsModal';
+import { getRoleSettingsPolicy, type SettingsTab } from '../config/roleSettings';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
@@ -30,6 +31,7 @@ import { useToast } from '../contexts/ToastContext';
 import {
   getEcommerceSettings,
   saveEcommerceSettings,
+  getOwnCustomerDeliveryInfo,
   subscribeUsers,
   createAppUser,
   updateAppUser,
@@ -54,13 +56,17 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     onClose();
   };
 
-  const { user, isSuperAdmin, isAdmin } = useAuth();
+  const { user, isSuperAdmin, isAdmin, updateOwnProfile } = useAuth();
   const { theme, setTheme } = useTheme();
   const { showToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState<'general' | 'keys' | 'backup'>('general');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [profileName, setProfileName] = useState(() => String(user?.name || ''));
+  const [profilePhone, setProfilePhone] = useState(() => String((user as any)?.phone || ''));
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [deliveryInfo, setDeliveryInfo] = useState<{ address?: string; postalCode?: string; city?: string } | null>(null);
+  const [loadingDelivery, setLoadingDelivery] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isDirty, setIsDirty] = useState(false);
   const [showBaseOrigin, setShowBaseOrigin] = useState(false);
@@ -69,7 +75,20 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
 
   const [settings, setSettings] = useState<EcommerceSettings>(DEFAULT_ECOMMERCE_SETTINGS);
 
-  const canEditSettings = isSuperAdmin || isAdmin;
+  const policy = React.useMemo(
+    () => getRoleSettingsPolicy(user?.role, { isSuperAdmin, isAdmin }),
+    [user?.role, isSuperAdmin, isAdmin]
+  );
+  const canEditSettings = policy.canEditGlobalSettings;
+  const canExportBackup = policy.canExportBackup;
+
+  const [activeTab, setActiveTab] = useState<SettingsTab>(policy.defaultTab);
+
+  React.useEffect(() => {
+    if (!policy.tabs.includes(activeTab)) {
+      setActiveTab(policy.defaultTab);
+    }
+  }, [policy, activeTab]);
 
   // Gestão de Chaves
   const [users, setUsers] = useState<AppUser[]>([]);
@@ -206,6 +225,57 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
       return () => unsub();
     }
   }, [canEditSettings, user]);
+
+  React.useEffect(() => {
+    let active = true;
+    if (!user) {
+      setDeliveryInfo(null);
+      setLoadingDelivery(false);
+      return;
+    }
+    setLoadingDelivery(true);
+    getOwnCustomerDeliveryInfo({
+      id: user.id,
+      name: user.name,
+      accessKey: user.accessKey,
+      phone: user.phone,
+    })
+      .then((info) => {
+        if (active) setDeliveryInfo(info);
+      })
+      .catch((err) => {
+        console.warn('[SettingsModal] Falha ao carregar morada do perfil:', err);
+        if (active) setDeliveryInfo(null);
+      })
+      .finally(() => {
+        if (active) setLoadingDelivery(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id, user?.accessKey, user?.phone, user?.name]);
+
+  React.useEffect(() => {
+    setProfileName(String(user?.name || ''));
+    setProfilePhone(String((user as any)?.phone || ''));
+  }, [user]);
+
+  const handleSaveProfile = async () => {
+    if (!user) return;
+    setSavingProfile(true);
+    try {
+      await updateOwnProfile({
+        name: profileName.trim() || user.name,
+        phone: profilePhone.trim(),
+      });
+      showToast('Perfil guardado com sucesso.', 'success');
+    } catch (err) {
+      console.error('[SettingsModal] Erro ao guardar perfil:', err);
+      showToast('Não foi possível guardar o perfil.', 'error');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
 
   const handleSave = async () => {
     // 1. Validação de valores não negativos
@@ -469,16 +539,18 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
 
   return (
     <>
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs">
       <div className="w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header Modal */}
         <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 p-4">
           <div className="flex items-center gap-2">
             <h2 className="text-lg font-bold text-slate-900 dark:text-white">Definições</h2>
-            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-orange-100 dark:bg-orange-950/60 text-orange-800 dark:text-orange-300 flex items-center gap-1">
-              <MapPin size={10} className="text-orange-500" />
-              <span>{settings.baseOriginLocation || 'Santo Amaro, Oeiras'}</span>
-            </span>
+            {policy.showGlobalOriginBadge && (
+              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-orange-100 dark:bg-orange-950/60 text-orange-800 dark:text-orange-300 flex items-center gap-1">
+                <MapPin size={10} className="text-orange-500" />
+                <span>{settings.baseOriginLocation || 'Santo Amaro, Oeiras'}</span>
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-1.5">
             <button
@@ -498,45 +570,138 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
         </div>
 
         {/* Tab Selector */}
-        {canEditSettings && (
-          <div className="flex border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 px-4 pt-2 gap-4">
-            <button
-              type="button"
-              onClick={() => setActiveTab('general')}
-              className={`py-2 px-2 text-xs font-bold border-b-2 transition-all cursor-pointer ${
-                activeTab === 'general'
-                  ? 'border-orange-500 text-orange-600 dark:text-orange-400'
-                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
-              }`}
-            >
-              Geral & Logística
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('keys')}
-              className={`py-2 px-2 text-xs font-bold border-b-2 transition-all cursor-pointer ${
-                activeTab === 'keys'
-                  ? 'border-orange-500 text-orange-600 dark:text-orange-400'
-                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
-              }`}
-            >
-              Chaves de Acesso
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('backup')}
-              className={`py-2 px-2 text-xs font-bold border-b-2 transition-all cursor-pointer ${
-                activeTab === 'backup'
-                  ? 'border-orange-500 text-orange-600 dark:text-orange-400'
-                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
-              }`}
-            >
-              Dados &amp; Backup
-            </button>
+        {policy.tabs.length > 1 && (
+          <div className="flex border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 px-4 pt-2 gap-4 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {policy.tabs.includes('profile') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('profile')}
+                className={`py-2 px-2 text-xs font-bold border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+                  activeTab === 'profile'
+                    ? 'border-orange-500 text-orange-600 dark:text-orange-400'
+                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                }`}
+              >
+                O Meu Perfil
+              </button>
+            )}
+            {policy.tabs.includes('general') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('general')}
+                className={`py-2 px-2 text-xs font-bold border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+                  activeTab === 'general'
+                    ? 'border-orange-500 text-orange-600 dark:text-orange-400'
+                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                }`}
+              >
+                Geral &amp; Logística
+              </button>
+            )}
+            {policy.tabs.includes('keys') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('keys')}
+                className={`py-2 px-2 text-xs font-bold border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+                  activeTab === 'keys'
+                    ? 'border-orange-500 text-orange-600 dark:text-orange-400'
+                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                }`}
+              >
+                Chaves de Acesso
+              </button>
+            )}
+            {policy.tabs.includes('backup') && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('backup')}
+                className={`py-2 px-2 text-xs font-bold border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+                  activeTab === 'backup'
+                    ? 'border-orange-500 text-orange-600 dark:text-orange-400'
+                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                }`}
+              >
+                Dados &amp; Backup
+              </button>
+            )}
           </div>
         )}
 
-        <div className="overflow-y-auto p-5 space-y-7 flex-1">
+        <div className="overflow-y-auto p-5 space-y-7 flex-1 min-h-0">
+          {activeTab === 'profile' && user && (
+            <section className="space-y-4 not-italic">
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-4">
+                <div>
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                    O Meu Perfil
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Perfil ativo: <span className="font-semibold">{String(user.role || 'user')}</span>
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 space-y-1">
+                    <span>Nome</span>
+                    <input
+                      type="text"
+                      value={profileName}
+                      onChange={(e) => setProfileName(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                    />
+                  </label>
+
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 space-y-1">
+                    <span>Telefone</span>
+                    <input
+                      type="tel"
+                      value={profilePhone}
+                      onChange={(e) => setProfilePhone(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-white"
+                    />
+                  </label>
+                </div>
+
+
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 p-3 space-y-1">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                    <MapPin size={13} className="text-orange-500" />
+                    <span>Morada registada para entregas</span>
+                  </p>
+                  <p className="text-sm text-slate-800 dark:text-slate-200">
+                    {loadingDelivery
+                      ? 'A carregar morada registada...'
+                      : deliveryInfo && (deliveryInfo.address || deliveryInfo.postalCode || deliveryInfo.city)
+                        ? [deliveryInfo.address, [deliveryInfo.postalCode, deliveryInfo.city].filter(Boolean).join(' ')].filter(Boolean).join(', ')
+                        : 'Sem morada associada ao perfil (ou indisponível para leitura).'}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Para alterar a morada ou localidade, contacte a administração.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleSaveProfile}
+                    disabled={savingProfile}
+                    className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-bold text-white transition-colors cursor-pointer"
+                  >
+                    {savingProfile ? 'A guardar...' : 'Guardar Perfil'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowManuals(true)}
+                    className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  >
+                    Abrir Manual
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
           {activeTab === 'general' && (
             <>
               {/* Seção Tema */}
@@ -960,7 +1125,6 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 </>
               )}
 
-
           {activeTab === 'keys' && canEditSettings && (
             <section className="space-y-6">
               {/* Formulário de Criação Rápida */}
@@ -1166,7 +1330,7 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
           )}
 
           {/* Aba Dados & Backup */}
-          {activeTab === 'backup' && canEditSettings && (
+          {activeTab === 'backup' && canExportBackup && (
             <section className="space-y-6 not-italic">
               {/* Card 1: Exportar Cópia de Segurança */}
               <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">

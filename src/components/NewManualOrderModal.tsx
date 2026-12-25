@@ -181,7 +181,11 @@ export const NewManualOrderModal: React.FC<Props> = ({ onClose, initialCustomer,
         items: orderItems,
         currentUser: user,
         client: {
-          id: `manual_${Date.now()}`,
+          id: (initialCustomer?.clientId && !String(initialCustomer.clientId).startsWith('manual_'))
+            ? String(initialCustomer.clientId)
+            : (initialCustomer?.id && !String(initialCustomer.id).startsWith('manual_'))
+              ? String(initialCustomer.id)
+              : `manual_${Date.now()}`,
           name: clientName.trim(),
           phone: clientPhone.trim(),
           role: 'user',

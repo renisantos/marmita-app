@@ -194,8 +194,21 @@ service cloud.firestore {
 
     function isValidMenuDish(data, itemId) {
       return hasOnlyAllowedFields([
-          'id', 'name', 'description', 'price', 'calories', 'allergens',
-          'proteinGrams', 'iconUrl', 'category', 'available', 'stockQuantity', 'sortOrder'
+          'id',
+          'name',
+          'description',
+          'price',
+          'calories',
+          'allergens',
+          'proteinGrams',
+          'iconUrl',
+          'category',
+          'available',
+          'stockQuantity',
+          'rawMaterialQuantity',
+          'rawMaterialUnit',
+          'rawMaterialIntegerOnly',
+          'sortOrder'
         ])
         && hasRequiredFields([
           'id', 'name', 'description', 'price', 'iconUrl', 'available', 'sortOrder'
@@ -213,6 +226,9 @@ service cloud.firestore {
         && isValidAssetUrl(data.iconUrl)
         && (!('category' in data) || isValidString(data.category, 0, 60))
         && data.available is bool
+        && (!('rawMaterialQuantity' in data) || data.rawMaterialQuantity == null || (data.rawMaterialQuantity is number && data.rawMaterialQuantity >= 0 && data.rawMaterialQuantity <= 1000000))
+        && (!('rawMaterialUnit' in data) || data.rawMaterialUnit == null || data.rawMaterialUnit in ['un', 'kg', 'ml', 'g'])
+        && (!('rawMaterialIntegerOnly' in data) || data.rawMaterialIntegerOnly is bool)
         && data.sortOrder is number
         && data.sortOrder >= 0
         && data.sortOrder <= 10000;
@@ -382,7 +398,22 @@ service cloud.firestore {
         && areImmutableFieldsUnchanged(['id']))
         || (
           isActiveMember()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stockQuantity', 'available'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'stockQuantity', 'available', 'rawMaterialQuantity', 'rawMaterialUnit', 'rawMaterialIntegerOnly'
+          ])
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rawMaterialQuantity'])
+            || request.resource.data.rawMaterialQuantity == null
+            || (request.resource.data.rawMaterialQuantity is number && request.resource.data.rawMaterialQuantity >= 0)
+          )
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rawMaterialUnit'])
+            || request.resource.data.rawMaterialUnit in ['un', 'kg', 'ml', 'g']
+          )
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rawMaterialIntegerOnly'])
+            || request.resource.data.rawMaterialIntegerOnly is bool
+          )
         );
       allow delete: if isAdminOrSuper();
     }
@@ -504,12 +535,64 @@ service cloud.firestore {
     // ------------------------------------------------------------------------
     // DespensaSmart (isolado em /artifacts/pt.despensasmart.app/...)
     // ------------------------------------------------------------------------
-    match /artifacts/pt.despensasmart.app/users/{userId}/{document=**} {
-      allow read, write: if isAuthenticated() && request.auth.uid == userId;
+    function isDespensaHouseholdMember(householdId) {
+      return isAuthenticated() &&
+        householdId != null &&
+        exists(/databases/$(database)/documents/artifacts/pt.despensasmart.app/households/$(householdId)) &&
+        request.auth.uid in get(/databases/$(database)/documents/artifacts/pt.despensasmart.app/households/$(householdId)).data.memberIds;
     }
 
-    match /artifacts/pt.despensasmart.app/households/{householdId}/{document=**} {
-      allow read, write: if isAuthenticated();
+    // Faturação e Quotas FinOps: leitura exclusiva pelo próprio utilizador; escrita bloqueada no cliente (apenas Admin SDK / Cloud Functions)
+    match /artifacts/pt.despensasmart.app/users/{uid}/billing/entitlement {
+      allow read: if isAuthenticated() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // Eventos do Stripe (Webhook): restrito a Cloud Functions / Admin SDK
+    match /artifacts/pt.despensasmart.app/stripe_events/{eventId} {
+      allow read, write: if false;
+    }
+
+    // Agregados familiares partilhados (Household)
+    match /artifacts/pt.despensasmart.app/households/{householdId} {
+      allow read: if isAuthenticated() && (resource == null || request.auth.uid in resource.data.memberIds);
+      allow create: if isAuthenticated() &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.auth.uid in request.resource.data.memberIds;
+      allow update: if isAuthenticated() && request.auth.uid in resource.data.memberIds;
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+
+      match /{subPath=**} {
+        allow read, write: if isAuthenticated() &&
+          request.auth.uid in get(/databases/$(database)/documents/artifacts/pt.despensasmart.app/households/$(householdId)).data.memberIds;
+      }
+    }
+
+    // Dados do utilizador DespensaSmart (settings, pantry, shopping, history, etc.), bloqueando escrita direta na coleção billing.
+    // Membros da mesma casa partilhada podem ler settings/mainData da conta mãe para fallback do comparador de preços.
+    match /artifacts/pt.despensasmart.app/users/{userId}/{col}/{docId} {
+      allow read: if isAuthenticated() && (
+        request.auth.uid == userId ||
+        (
+          col == 'settings' &&
+          docId == 'mainData' &&
+          resource.data.householdId != null &&
+          isDespensaHouseholdMember(resource.data.householdId)
+        )
+      );
+      allow write: if isAuthenticated() && col != 'billing' && request.auth.uid == userId;
+
+      match /{subPath=**} {
+        allow read: if isAuthenticated() && (
+          request.auth.uid == userId ||
+          (
+            col == 'settings' &&
+            resource.data.householdId != null &&
+            isDespensaHouseholdMember(resource.data.householdId)
+          )
+        );
+        allow write: if isAuthenticated() && col != 'billing' && request.auth.uid == userId;
+      }
     }
 
     // ------------------------------------------------------------------------

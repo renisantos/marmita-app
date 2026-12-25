@@ -184,12 +184,19 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
 
   // Métricas Consolidadas
   const metrics = useMemo(() => {
-    const totalSales = periodOrders.reduce((sum, o) => sum + o.totalAmount, 0);
-    const totalPaid = periodOrders.reduce(
+    const uid = String(user?.id || '').trim();
+    const isOwnOrder = (o: any) =>
+      Boolean(uid) && (String(o.clientId || '') === uid || String(o.userId || '') === uid);
+    const baseOrders =
+      isController && uid
+        ? periodOrders.filter((o) => !isOwnOrder(o))
+        : periodOrders;
+    const totalSales = baseOrders.reduce((sum, o) => sum + o.totalAmount, 0);
+    const totalPaid = baseOrders.reduce(
       (sum, o) => sum + (isOrderSettled(o) ? o.totalAmount : (o.paidAmount || 0)), 
       0
     );
-    const totalPending = periodOrders.reduce(
+    const totalPending = baseOrders.reduce(
       (sum, o) => sum + getOrderOpenAmount(o), 
       0
     );
@@ -197,7 +204,7 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
       .filter((o) => isOrderOpenCredit(o))
       .reduce((sum, o) => sum + getOrderOpenAmount(o), 0);
 
-    const overdueOrders = periodOrders.filter(
+    const overdueOrders = baseOrders.filter(
       (o) => !isOrderSettled(o) && isCreditOverdue(o.creditDueDate, isOrderSettled(o))
     );
     const totalOverdue = overdueOrders.reduce(
@@ -205,11 +212,11 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
       0
     );
 
-    const ticketMedio = periodOrders.length > 0 ? totalSales / periodOrders.length : 0;
-    const totalCommission = periodOrders.reduce((sum, o) => sum + o.commissionAmount, 0);
+    const ticketMedio = baseOrders.length > 0 ? totalSales / baseOrders.length : 0;
+    const totalCommission = baseOrders.reduce((sum, o) => sum + o.commissionAmount, 0);
     // Modalidades e Discriminativo Real de Entregas por Zona
-    const deliveryOrders = periodOrders.filter((o) => o.deliveryMode === 'delivery');
-    const takeawayOrders = periodOrders.filter((o) => o.deliveryMode === 'takeaway');
+    const deliveryOrders = baseOrders.filter((o) => o.deliveryMode === 'delivery');
+    const takeawayOrders = baseOrders.filter((o) => o.deliveryMode === 'takeaway');
 
     const totalDeliveryFees = deliveryOrders.reduce((sum, o) => sum + Number(o.deliveryFee || 0), 0);
 
@@ -233,7 +240,7 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
 
     // Métodos de Pagamento
     const paymentMethodsSummary: Record<string, { count: number; total: number }> = {};
-    periodOrders.forEach((o) => {
+    baseOrders.forEach((o) => {
       const pm = o.paymentMethod || 'numerario';
       if (!paymentMethodsSummary[pm]) {
         paymentMethodsSummary[pm] = { count: 0, total: 0 };
@@ -272,7 +279,23 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
       ? (reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length).toFixed(1)
       : '0.0';
 
+      const personalUid = String(user?.id || '').trim();
+      const personalOrders = personalUid
+        ? periodOrders.filter((o: any) => String(o.clientId || '') === personalUid || String(o.userId || '') === personalUid)
+        : [];
+      const personalOrdersCount = personalOrders.length;
+      const personalTotal = personalOrders.reduce((sum, o) => sum + Number(o.totalAmount || 0), 0);
+      const personalPaid = personalOrders.reduce(
+        (sum, o) => sum + (isOrderSettled(o) ? Number(o.totalAmount || 0) : Number(o.paidAmount || 0)),
+        0
+      );
+      const personalPending = personalOrders.reduce((sum, o) => sum + getOrderOpenAmount(o), 0);
+
     return {
+        personalOrdersCount,
+        personalTotal,
+        personalPaid,
+        personalPending,
       totalSales,
       totalPaid,
       totalPending,
@@ -299,13 +322,13 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
       sellers,
       avgRating,
       reviewsCount: reviews.length,
-      ordersCount: periodOrders.length
+      ordersCount: baseOrders.length
     };
-  }, [periodOrders, reviews]);
+  }, [periodOrders, reviews, user, isController]);
 
   const exportCSV = () => {
     const headers = ['Data', 'Código', 'Cliente', 'Estado', 'Modalidade', 'Pagamento', 'Vencimento', 'NIF', 'Total (€)', 'Itens'];
-    const rows = periodOrders.map((o) => {
+    const rows = (isController && user?.id ? periodOrders.filter((o: any) => String(o.clientId || '') !== String(user.id) && String(o.userId || '') !== String(user.id)) : periodOrders).map((o) => {
       const date = formatDateTimePt(o.createdAt).replace(',', '');
       const itemsStr = o.items.map((i) => `${i.quantity}x ${i.name}`).join('; ');
       return [
@@ -734,7 +757,44 @@ export const StatsPage: React.FC<{ defaultTab?: 'metrics' | 'customers' }> = ({ 
               onClick={exportCSV}
               className="flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-3.5 py-2 text-xs font-bold transition hover:bg-slate-800 dark:hover:bg-white cursor-pointer"
             >
-              <Download size={14} /> Exportar CSV
+              <Download size={14} />           {/* As Minhas Compras (Pessoais) */}
+          <section className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                  As Minhas Compras
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Separadas da faturação operacional e das comissões de controller.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                {metrics.personalOrdersCount ?? 0} {(metrics.personalOrdersCount ?? 0) === 1 ? 'pedido' : 'pedidos'}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 p-3">
+                <span className="text-[10px] uppercase text-slate-400 block">Total</span>
+                <strong className="text-sm font-extrabold text-slate-900 dark:text-white">
+                  {formatEur(metrics.personalTotal ?? 0)}
+                </strong>
+              </div>
+              <div className="rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 p-3">
+                <span className="text-[10px] uppercase text-emerald-600 block">Liquidado</span>
+                <strong className="text-sm font-extrabold text-emerald-700 dark:text-emerald-400">
+                  {formatEur(metrics.personalPaid ?? 0)}
+                </strong>
+              </div>
+              <div className="rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 p-3">
+                <span className="text-[10px] uppercase text-amber-600 block">Em Aberto</span>
+                <strong className="text-sm font-extrabold text-amber-700 dark:text-amber-400">
+                  {formatEur(metrics.personalPending ?? 0)}
+                </strong>
+              </div>
+            </div>
+          </section>
+
+Exportar CSV
             </button>
           </section>
 

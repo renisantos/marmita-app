@@ -8,6 +8,28 @@ interface Props {
 export const ManualScreenVector: React.FC<Props> = ({ mockup }) => {
   const renderBody = () => {
     switch (mockup.screen) {
+      case 'admin_dashboard':
+        return (
+          <>
+            <rect x="24" y="18" width="472" height="34" rx="8" fill="#1E3A5F" />
+            <text x="40" y="40" fill="#FFFFFF" fontSize="13" fontWeight="700">
+              Admin Hub • Ementa | Stock | Pedidos | POS | Clientes | Definições
+            </text>
+            <rect x="24" y="64" width="148" height="58" rx="10" fill="#FFFFFF" stroke="#CBD5E1" />
+            <text x="38" y="86" fill="#64748B" fontSize="10" fontWeight="700">PEDIDOS HOJE</text>
+            <text x="38" y="110" fill="#1E3A5F" fontSize="18" fontWeight="800">42</text>
+            <rect x="186" y="64" width="148" height="58" rx="10" fill="#FFFFFF" stroke="#CBD5E1" />
+            <text x="200" y="86" fill="#64748B" fontSize="10" fontWeight="700">FIADO ABERTO</text>
+            <text x="200" y="110" fill="#D97706" fontSize="18" fontWeight="800">200,00 €</text>
+            <rect x="348" y="64" width="148" height="58" rx="10" fill="#FFFFFF" stroke="#CBD5E1" />
+            <text x="362" y="86" fill="#64748B" fontSize="10" fontWeight="700">STOCK CRÍTICO</text>
+            <text x="362" y="110" fill="#15803D" fontSize="18" fontWeight="800">2</text>
+            <rect x="24" y="134" width="472" height="28" rx="8" fill="#FFFBEB" stroke="#FDE68A" />
+            <text x="40" y="153" fill="#92400E" fontSize="11" fontWeight="700">
+              Fluxo: Ementa & Stock -&gt; Pedidos/POS -&gt; Entrega -&gt; Liquidação &amp; Fecho
+            </text>
+          </>
+        );
       case 'login_key':
         return (
           <>

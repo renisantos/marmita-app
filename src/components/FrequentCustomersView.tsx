@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 import { formatEur, formatDateTimePt, isOrderSettled, isOrderOpenCredit, isCreditOverdue, ORDER_STATUS_META, generateMarmitaKey, isValidAccessKeyFormat } from '../utils/format';
 import { OrderReceiptModal } from './OrderReceiptModal';
-import { settleCreditOrder } from '../services/dataService';
+import { settleCreditOrder, syncCustomerAccessKey, linkManualOrdersByPhone } from '../services/dataService';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { subscribeOrders } from '../services/dataService';
@@ -52,9 +52,35 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
   const [customerDocs, setCustomerDocs] = useState<FrequentCustomer[]>([]);
   const [selfOrders, setSelfOrders] = useState<MarmitaOrder[]>([]);
   const [search, setSearch] = useState('');
-  const [creditFilter, setCreditFilter] = useState<'all' | 'with_credit'>('all');
+  const [creditFilter, setCreditFilter] = useState<'all' | 'with_credit' | 'missing_key'>('all');
   const [editingCustomer, setEditingCustomer] = useState<FrequentCustomer | null>(null);
-  const [customerToDelete, setCustomerToDelete] = useState<FrequentCustomer | null>(null);
+
+  const { user: currentAuthUser } = useAuth();
+  const canAssignController = currentAuthUser?.role === 'admin' || currentAuthUser?.role === 'super_admin';
+  const [controllersPool, setControllersPool] = useState<Array<{ id: string; name: string; role?: string }>>([]);
+  const [editAssignedControllerId, setEditAssignedControllerId] = useState<string>('');
+
+  useEffect(() => {
+    if (!editingCustomer) {
+      setEditAssignedControllerId('');
+      return;
+    }
+    setEditAssignedControllerId(
+      String((editingCustomer as any)?.assignedControllerId ?? (editingCustomer as any)?.controllerId ?? '')
+    );
+    if (!canAssignController) return;
+    import('../services/dataService')
+      .then((mod: any) => {
+        if (typeof mod.getEligibleControllersPool === 'function') {
+          return mod.getEligibleControllersPool();
+        }
+        return [];
+      })
+      .then((pool: any) => {
+        if (Array.isArray(pool)) setControllersPool(pool);
+      })
+      .catch(() => {});
+  }, [editingCustomer, canAssignController]);  const [customerToDelete, setCustomerToDelete] = useState<FrequentCustomer | null>(null);
   const [isDeletingCustomer, setIsDeletingCustomer] = useState(false);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [selectedHistoryCustomer, setSelectedHistoryCustomer] = useState<FrequentCustomer | null>(null);
@@ -68,6 +94,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
   const [newPostalCode, setNewPostalCode] = useState('');
   const [newCity, setNewCity] = useState('');
   const [newNotes, setNewNotes] = useState('');
+  const [newAccessKey, setNewAccessKey] = useState('');
 
   useEffect(() => {
     const unsubCustomers = subscribeFrequentCustomersDocs(setCustomerDocs);
@@ -75,16 +102,37 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
   }, []);
 
   useEffect(() => {
-    if (ordersProp || !user) return;
+    if ((ordersProp && ordersProp.length > 0) || !user) return;
     const unsubOrders = subscribeOrders(user, setSelfOrders);
     return () => unsubOrders();
   }, [ordersProp, user]);
 
-  const effectiveOrders = ordersProp ?? selfOrders;
+  const effectiveOrders = ordersProp && ordersProp.length > 0 ? ordersProp : selfOrders;
 
   const customers = useMemo(() => {
-    return buildAggregatedFrequentCustomers(customerDocs, effectiveOrders);
-  }, [customerDocs, effectiveOrders]);
+    const all = buildAggregatedFrequentCustomers(customerDocs, effectiveOrders);
+    if (user?.role === 'controller') {
+      return all.filter((c) => {
+        const cId = String(c.id || '').trim();
+        const cPhone = String(c.phone || '').replace(/\D/g, '');
+        const cKey = String(c.accessKey || '').trim().toUpperCase();
+        const cName = String(c.name || '').trim().toLowerCase();
+        return effectiveOrders.some((o: any) => {
+          if (areSameCustomer(c, o)) return true;
+          const oId = String(o?.clientId ?? o?.customerId ?? '').trim();
+          if (cId && oId && (oId === cId || oId.replace(/^customer_/, '') === cId.replace(/^customer_/, ''))) return true;
+          const oPhone = String(o?.customerPhone ?? o?.phone ?? '').replace(/\D/g, '');
+          if (cPhone && oPhone && oPhone === cPhone) return true;
+          const oKey = String(o?.customerAccessKey ?? o?.accessKey ?? '').trim().toUpperCase();
+          if (cKey && oKey && oKey === cKey) return true;
+          const oName = String(o?.customerName ?? o?.clientName ?? o?.name ?? '').trim().toLowerCase();
+          if (cName && oName && oName === cName) return true;
+          return false;
+        });
+      });
+    }
+    return all;
+  }, [customerDocs, effectiveOrders, user?.role]);
 
   const customersWithOpenCreditCount = useMemo(() => {
     return customers.filter((c) => (c.openCreditAmount || 0) > 0).length;
@@ -96,14 +144,95 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
 
   const selectedCustomerOrders = useMemo(() => {
     if (!selectedHistoryCustomer) return [];
-    return effectiveOrders
-      .filter((o) => areSameCustomer(selectedHistoryCustomer, o))
-      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+
+    const normDigits = (raw?: unknown) => {
+      const digits = String(raw || '').replace(/\D/g, '');
+      if (digits.startsWith('00351') && digits.length > 11) return digits.slice(5);
+      if (digits.startsWith('351') && digits.length > 9) return digits.slice(3);
+      return digits;
+    };
+    const normText = (raw?: unknown) =>
+      String(raw || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+        .toLowerCase();
+
+    const targetPhone = normDigits(selectedHistoryCustomer.phone);
+    const targetName = normText(selectedHistoryCustomer.name);
+    const targetKey = String(selectedHistoryCustomer.accessKey || '').trim().toUpperCase();
+    const targetId = String(selectedHistoryCustomer.id || '').trim();
+
+    const matched = effectiveOrders.filter((o: any) => {
+      if (areSameCustomer(selectedHistoryCustomer, o)) return true;
+
+      const orderPhone = normDigits(
+        o?.customerPhone ?? o?.phone ?? o?.clientPhone ?? o?.customer?.phone
+      );
+      if (targetPhone && orderPhone && targetPhone === orderPhone) return true;
+
+      const orderKey = String(o?.customerAccessKey ?? o?.accessKey ?? '').trim().toUpperCase();
+      if (targetKey && orderKey && targetKey === orderKey) return true;
+
+      const orderClientId = String(o?.clientId ?? o?.customerId ?? o?.customer?.id ?? '').trim();
+      const targetDocId = String(selectedHistoryCustomer?.id ?? '').replace(/^customer_/, '').trim();
+      const cleanOrderClientId = orderClientId.replace(/^customer_/, '').trim();
+      if (targetId && orderClientId && (orderClientId === targetId || cleanOrderClientId === targetId)) return true;
+      if (targetDocId && cleanOrderClientId && targetDocId === cleanOrderClientId) return true;
+
+      const orderName = normText(
+        o?.customerName ?? o?.clientName ?? o?.name ?? o?.customer?.name
+      );
+      if (targetName && orderName && targetName === orderName) return true;
+
+      return false;
+    });
+
+    if (matched.length === 0 && effectiveOrders.length > 0) {
+      console.warn('[HIST_ZERO]', {
+        customer: {
+          id: selectedHistoryCustomer.id,
+          name: selectedHistoryCustomer.name,
+          phone: selectedHistoryCustomer.phone,
+          accessKey: selectedHistoryCustomer.accessKey,
+        },
+        ordersCount: effectiveOrders.length,
+        sample: effectiveOrders.slice(0, 2).map((o: any) => ({
+          id: o.id,
+          clientId: o.clientId,
+          customerPhone: o.customerPhone,
+          phone: o.phone,
+          customerName: o.customerName,
+          customerAccessKey: o.customerAccessKey,
+        })),
+      });
+    }
+
+    return matched.sort(
+      (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+    );
   }, [selectedHistoryCustomer, effectiveOrders]);
+
+    const normalizeDigits = (v: unknown) => String(v || '').replace(/\D+/g, '');
+  const isOwnHistoryOrder = (order: MarmitaOrder) => {
+    const uid = String(user?.id || '').trim();
+    const orderUid = String(order.clientId || (order as any).userId || '').trim();
+    if (uid && orderUid && uid === orderUid) return true;
+    const userPhone = normalizeDigits((user as any)?.phone);
+    const orderPhone = normalizeDigits(order.clientPhone || (selectedHistoryCustomer as any)?.phone);
+    if (userPhone && orderPhone && userPhone === orderPhone) return true;
+    const userName = String(user?.name || '').trim().toLowerCase();
+    const orderName = String(order.clientName || (selectedHistoryCustomer as any)?.name || '').trim().toLowerCase();
+    return Boolean(userName && orderName && userName === orderName);
+  };
 
   const handleSettleHistoryOrder = async (order: MarmitaOrder) => {
     if (!user) return;
-    if (!window.confirm(`Confirmar liquidação do pedido #${order.orderCode} (${formatEur(order.totalAmount)})?`)) {
+    if (isOwnHistoryOrder(order)) {
+        showToast('Não é permitido auto-liquidar os seus próprios pedidos.', 'error');
+        return;
+      }
+      if (!window.confirm(`Confirmar liquidação do pedido #${order.orderCode} (${formatEur(order.totalAmount)})?`)) {
       return;
     }
     setSettlingOrderId(order.id);
@@ -119,9 +248,28 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
     }
   };
 
+  
+  const findDuplicateAccessKeyCustomer = (key: string, ignoreId?: string) => {
+    const clean = key.trim().toUpperCase();
+    if (!clean) return undefined;
+    return customerDocs.find(
+      (c) => c.id !== ignoreId && (c.accessKey || '').trim().toUpperCase() === clean
+    );
+  };
+
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingCustomer) return;
+    const cleanKey = (editingCustomer.accessKey || '').trim().toUpperCase();
+    if (cleanKey && !isValidAccessKeyFormat(cleanKey)) {
+      showToast('Formato de chave de acesso inválido.', 'error');
+      return;
+    }
+    const dup = findDuplicateAccessKeyCustomer(cleanKey, editingCustomer.id);
+    if (dup) {
+      showToast(`A chave ${cleanKey} já está associada a ${dup.name || 'outro cliente'}.`, 'error');
+      return;
+    }
     const docId =
       editingCustomer.id ||
       buildCustomerDocId({
@@ -146,6 +294,39 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
 
       if (isFirebaseConfigured && db) {
         await setDoc(doc(db, 'customers', docId), payload, { merge: true });
+        if (cleanKey) {
+          try {
+            await syncCustomerAccessKey({
+              accessKey: cleanKey,
+              customerId: docId,
+              name: editingCustomer.name.trim(),
+              phone: (editingCustomer.phone || docId).trim(),
+            });
+            const targetClientId =
+              editingCustomer.clientId && !String(editingCustomer.clientId).startsWith('manual_')
+                ? String(editingCustomer.clientId)
+                : docId;
+            const linkedEdit = await linkManualOrdersByPhone({
+              phone: editingCustomer.phone || '',
+              targetClientId,
+              actorId: user?.id,
+            });
+            if (linkedEdit.migrated > 0) {
+              showToast(
+                `Chave guardada e ${linkedEdit.migrated} pedido(s) manual(is) vinculado(s) (${linkedEdit.orderCodes.join(', ')}).`,
+                'success'
+              );
+            }
+          } catch (syncErr) {
+            const code = (syncErr as { code?: string } | null)?.code;
+            if (user?.role === 'controller' && code === 'permission-denied') {
+              console.info('[FrequentCustomersView] Sincronização de access_keys ignorada para controller.');
+            } else {
+              console.error('[FrequentCustomersView] Falha ao sincronizar access_keys (edição):', syncErr);
+              showToast('Cliente guardado, mas a chave não sincronizou em access_keys (ver consola).', 'error');
+            }
+          }
+        }
       }
 
       // Sincronização em modo local
@@ -213,6 +394,17 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
     if (!cleanPhone || !newName.trim()) return;
     if (!db) return;
 
+    const cleanKey = newAccessKey.trim().toUpperCase();
+    if (cleanKey && !isValidAccessKeyFormat(cleanKey)) {
+      showToast('Formato de chave de acesso inválido.', 'error');
+      return;
+    }
+    const dup = findDuplicateAccessKeyCustomer(cleanKey);
+    if (dup) {
+      showToast(`A chave ${cleanKey} já está associada a ${dup.name || 'outro cliente'}.`, 'error');
+      return;
+    }
+
     try {
       await ensureActiveFirestoreSession(user);
       const customerDoc = sanitizeFirestoreData({
@@ -225,9 +417,39 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
         lastPostalCode: newPostalCode.trim(),
         lastCity: newCity.trim(),
         notes: newNotes.trim(),
+        ...(cleanKey ? { accessKey: cleanKey } : {}),
         updatedAt: new Date().toISOString(),
       });
       await setDoc(doc(db, 'customers', cleanPhone), customerDoc, { merge: true });
+      if (cleanKey) {
+        try {
+          await syncCustomerAccessKey({
+            accessKey: cleanKey,
+            customerId: cleanPhone,
+            name: newName.trim(),
+            phone: cleanPhone,
+          });
+          const linkedCreate = await linkManualOrdersByPhone({
+            phone: cleanPhone,
+            targetClientId: cleanPhone,
+            actorId: user?.id,
+          });
+          if (linkedCreate.migrated > 0) {
+            showToast(
+              `Cliente criado e ${linkedCreate.migrated} pedido(s) manual(is) vinculado(s) (${linkedCreate.orderCodes.join(', ')}).`,
+              'success'
+            );
+          }
+        } catch (syncErr) {
+          const code = (syncErr as { code?: string } | null)?.code;
+          if (user?.role === 'controller' && code === 'permission-denied') {
+            console.info('[FrequentCustomersView] Sincronização de access_keys ignorada para controller.');
+          } else {
+            console.error('[FrequentCustomersView] Falha ao sincronizar access_keys (criação):', syncErr);
+            showToast('Cliente criado, mas a chave não sincronizou em access_keys (ver consola).', 'error');
+          }
+        }
+      }
       showToast('Cliente registado com sucesso!', 'success');
       setIsCreatingNew(false);
       setNewName('');
@@ -236,6 +458,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
       setNewPostalCode('');
       setNewCity('');
       setNewNotes('');
+      setNewAccessKey('');
     } catch (err) {
       console.error('[FrequentCustomersView] Erro ao criar cliente:', err);
       const msg = err instanceof Error ? err.message : 'Erro ao registar cliente.';
@@ -259,7 +482,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
   }, [customers, creditFilter, search]);
 
   return (
-    <div className="space-y-4 not-italic tabular-nums">
+    <div className="pt-3 space-y-4 not-italic tabular-nums">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div>
           <h2 className="text-base font-extrabold text-slate-900 dark:text-white uppercase tracking-tight">
@@ -364,7 +587,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
                       className="text-[10px] bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/70 dark:hover:bg-indigo-900/80 text-indigo-700 dark:text-indigo-300 px-2.5 py-0.5 rounded-full font-bold shrink-0 tabular-nums flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
                       title="Ver Histórico de Pedidos"
                     >
-                      <History size={11} className="shrink-0" />
+                      <History size={11} className="" />
                       <span>{c.ordersCount} {c.ordersCount === 1 ? "pedido" : "pedidos"}</span>
                     </button>
                   </div>
@@ -374,7 +597,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
                   </div>
                   {c.lastAddress && (
                     <div className="flex items-start gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                      <MapPin size={12} className="shrink-0 mt-0.5 text-slate-400" />
+                      <MapPin size={12} className="mt-0.5 text-slate-400" />
                       <span className="line-clamp-2">
                         {c.lastAddress}
                         {c.lastPostalCode ? `, ${c.lastPostalCode}` : ''}
@@ -428,39 +651,37 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
                 </div>
 
                 <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
-                  <div className={`grid ${isSuperAdmin ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5`}>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedHistoryCustomer(c)}
-                      className="py-1.5 px-2 text-[11px] font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap min-w-0"
-                      title="Ver Histórico Completo de Pedidos"
-                    >
-                      <History size={12} className="shrink-0 text-slate-500 dark:text-slate-400" />
-                      <span>Histórico</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setEditingCustomer(c)}
-                      className="py-1.5 px-2 text-[11px] font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap min-w-0"
-                      title="Editar Ficha"
-                    >
-                      <Edit2 size={12} className="shrink-0 text-slate-500 dark:text-slate-400" />
-                      <span>Editar</span>
-                    </button>
-
-                    {isSuperAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => setCustomerToDelete(c)}
-                        className="py-1.5 px-2 text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap min-w-0"
-                        title="Eliminar Cliente da Base de Dados"
-                      >
-                        <Trash2 size={12} className="shrink-0 text-rose-500" />
-                        <span>Apagar</span>
-                      </button>
-                    )}
-                  </div>
+                      <div className="space-y-1.5">
+  <div className="grid grid-cols-2 gap-1.5">
+    <button
+                          type="button"
+                          onClick={() => setSelectedHistoryCustomer(c)}
+                          title="Ver Histórico Completo de Pedidos"
+                          className="min-w-0 inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-bold whitespace-nowrap hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors w-full min-w-0 px-2 py-1.5 text-[11px] font-bold leading-tight whitespace-nowrap overflow-hidden text-ellipsis inline-flex items-center justify-center gap-1 rounded-xl"
+                        >
+                          <History size={14} className="shrink-0" />
+                          <span className="truncate">Histórico</span>
+                        </button>
+    <button
+                          type="button"
+                          onClick={() => setEditingCustomer(c)}
+                          title="Editar Ficha"
+                          className="min-w-0 inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-bold whitespace-nowrap hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors w-full min-w-0 px-2 py-1.5 text-[11px] font-bold leading-tight whitespace-nowrap overflow-hidden text-ellipsis inline-flex items-center justify-center gap-1 rounded-xl"
+                        >
+                          <Edit2 size={14} className="shrink-0" />
+                          <span className="truncate">Editar</span>
+                        </button>
+  </div>
+  <button
+                          type="button"
+                          onClick={() => setCustomerToDelete(c)}
+                          title="Apagar Cliente"
+                          className="min-w-0 inline-flex items-center justify-center rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50/60 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 font-bold whitespace-nowrap hover:bg-rose-100/70 dark:hover:bg-rose-900/40 transition-colors w-full min-w-0 px-2 py-1.5 text-[11px] font-bold leading-tight whitespace-nowrap overflow-hidden text-ellipsis inline-flex items-center justify-center gap-1 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 text-red-600 dark:text-red-400 hover:bg-red-100"
+                        >
+                          <Trash2 size={14} className="shrink-0" />
+                          <span className="truncate">Apagar</span>
+                        </button>
+</div>
 
                   <button
                     type="button"
@@ -541,6 +762,28 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
                   />
                 </div>
               </div>
+                            <div>
+                <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Chave de Acesso (Opcional)</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="ex: MRM-8F3K2A"
+                    value={newAccessKey}
+                    onChange={(e) => setNewAccessKey(e.target.value.toUpperCase())}
+                    className="flex-1 p-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 font-mono uppercase text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setNewAccessKey(generateMarmitaKey())}
+                    className="px-3 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    Gerar chave
+                  </button>
+                </div>
+                {newAccessKey && !isValidAccessKeyFormat(newAccessKey) && (
+                  <p className="text-[11px] text-rose-600 mt-1">Formato de chave inválido.</p>
+                )}
+              </div>
               <div>
                 <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Notas / Preferências</label>
                 <textarea
@@ -551,7 +794,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
                   className="w-full p-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800"
                 />
               </div>
-              <button type="submit" className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors cursor-pointer">
+              <button type="submit" className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors cursor-pointer flex-1 min-w-[88px] whitespace-nowrap shrink-0">
                 Registar Cliente
               </button>
             </form>
@@ -568,6 +811,25 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
               <button type="button" onClick={() => setEditingCustomer(null)}><X size={16} /></button>
             </div>
             <form onSubmit={handleSaveEdit} className="space-y-3 text-xs">
+              {canAssignController && (
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">
+                    Controller / Vendedor atribuído
+                  </label>
+                  <select
+                    value={editAssignedControllerId}
+                    onChange={(e) => setEditAssignedControllerId(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                  >
+                    <option value="">Sem controller atribuído</option>
+                    {controllersPool.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.role || 'controller'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Chave de Acesso</label>
                 <div className="flex gap-2">
@@ -664,7 +926,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
                   placeholder="ex: Prefere pagar no final do mês, etc."
                 />
               </div>
-              <button type="submit" className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors cursor-pointer">
+              <button type="submit" className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors cursor-pointer flex-1 min-w-[88px] whitespace-nowrap shrink-0">
                 Guardar Alterações
               </button>
             </form>
@@ -679,7 +941,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2 truncate">
-                    <History size={18} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <History size={18} className="text-indigo-600 dark:text-indigo-400" />
                     <span>{selectedHistoryCustomer.name}</span>
                   </h3>
                   <span className="text-[10px] bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded-full font-bold tabular-nums">
@@ -803,7 +1065,7 @@ export const FrequentCustomersView: React.FC<Props> = ({ orders: ordersProp, onS
                           <span>Recibo & Detalhes</span>
                         </button>
 
-                        {!settled && (
+                        {!settled && !isOwnHistoryOrder(ord) && (
                           <button
                             type="button"
                             disabled={settlingOrderId === ord.id}

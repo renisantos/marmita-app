@@ -5,14 +5,6 @@ import { BookOpen, ShieldCheck, ChefHat, MapPin, UserCheck, Search, X } from 'lu
 
 export type ManualRole = 'all' | 'admin' | 'kitchen' | 'courier' | 'controller' | 'client';
 
-interface ManualSection {
-  id: string;
-  role: Exclude<ManualRole, 'all'>;
-  title: string;
-  subtitle: string;
-  steps: string[];
-  tips: string[];
-}
 
 
 interface AppManualsModalProps {
@@ -73,6 +65,8 @@ export const AppManualsModal: React.FC<AppManualsModalProps> = ({
   
   const renderMockupSvgHtml = (m: ManualMockup) => {
     const bodies: Record<ManualMockup['screen'], string> = {
+      admin_dashboard:
+        '<rect x="24" y="18" width="472" height="34" rx="8" fill="#1E3A5F"/><text x="40" y="40" fill="#FFFFFF" font-size="12" font-weight="700">Admin Hub • Ementa | Stock | Pedidos | POS | Clientes | Definições</text><rect x="24" y="66" width="148" height="54" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/><text x="38" y="98" fill="#1E3A5F" font-size="15" font-weight="800">Pedidos</text><rect x="186" y="66" width="148" height="54" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/><text x="200" y="98" fill="#D97706" font-size="15" font-weight="800">Fiado</text><rect x="348" y="66" width="148" height="54" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/><text x="362" y="98" fill="#15803D" font-size="15" font-weight="800">Stock</text>',
       login_key:
         '<rect x="24" y="18" width="472" height="34" rx="8" fill="#1E3A5F"/><text x="40" y="40" fill="#FFFFFF" font-size="13" font-weight="700">Marmita App — Acesso por Chave</text><rect x="96" y="72" width="328" height="92" rx="12" fill="#FFFFFF" stroke="#CBD5E1"/><text x="116" y="96" fill="#64748B" font-size="11" font-weight="700">CHAVE DE ACESSO</text><rect x="116" y="106" width="204" height="34" rx="8" fill="#F8FAFC" stroke="#94A3B8"/><text x="128" y="128" fill="#0F172A" font-size="12" font-family="monospace">MRM-8F3K2A</text><rect x="330" y="106" width="74" height="34" rx="8" fill="#D97706"/><text x="348" y="128" fill="#FFFFFF" font-size="12" font-weight="700">Entrar</text>',
       stock_grid:
@@ -106,7 +100,7 @@ export const AppManualsModal: React.FC<AppManualsModalProps> = ({
               .join('')}</tbody></table>`
           : '';
         const mockupsHtml = sec.mockups?.length ? sec.mockups.map(renderMockupSvgHtml).join('') : '';
-        return `<section><h2>${i + 1}. ${escapeHtml(sec.title)}</h2>${paras}${steps}${bullets}${table}${mockupsHtml}</section>`;
+        return `<section class="section-page"><h2>${i + 1}. ${escapeHtml(sec.title)}</h2>${paras}${steps}${bullets}${table}${mockupsHtml}</section>`;
       })
       .join('');
 
@@ -114,7 +108,8 @@ export const AppManualsModal: React.FC<AppManualsModalProps> = ({
 <style>
   @page { size: A4; margin: 18mm; }
   body { font-family: system-ui, -apple-system, sans-serif; color: #0f172a; margin: 0; line-height: 1.5; }
-  .cover { page-break-after: always; padding-top: 20px; }
+  .cover { page-break-after: always; break-after: page; padding-top: 20px; }
+  .section-page { page-break-before: always; break-before: page; page-break-inside: avoid; break-inside: avoid; }
   .brand { color: #1E3A5F; font-size: 20px; font-weight: 800; letter-spacing: 0.04em; }
   .muted { color: #64748B; font-size: 13px; }
   .bar { height: 4px; background: #D97706; margin: 22px 0; }

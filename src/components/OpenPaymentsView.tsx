@@ -409,15 +409,29 @@ export const OpenPaymentsView: React.FC<Props> = ({ orders, onOpenReceipt }) => 
                       )}
 
                       {/* Botão de Liquidação */}
-                      <button
-                        type="button"
-                        disabled={isProcessing}
-                        onClick={() => handleSettlePayment(order)}
-                        className="py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1 shadow-xs cursor-pointer transition-all disabled:opacity-50"
-                      >
-                        <Check size={13} />
-                        <span>Liquidar</span>
-                      </button>
+                      {(() => {
+                        const userId = String(user?.id || '').trim();
+                        const userPhone = String((user as any)?.phone || '').replace(/\D+/g, '');
+                        const orderPhone = String((order as any)?.clientPhone || '').replace(/\D+/g, '');
+                        const isOwnOrder =
+                          Boolean(userId) &&
+                          (String(order.clientId || '') === userId ||
+                            String((order as any).userId || '') === userId ||
+                            (userPhone.length >= 6 && orderPhone === userPhone));
+                        const isControllerOwnOrder = user?.role === 'controller' && isOwnOrder;
+                        if (isControllerOwnOrder) return null;
+                        return (
+                          <button
+                            type="button"
+                            disabled={isProcessing}
+                            onClick={() => handleSettlePayment(order)}
+                            className="py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1 shadow-xs cursor-pointer transition-all disabled:opacity-50"
+                          >
+                            <Check size={13} />
+                            <span>Liquidar</span>
+                          </button>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>

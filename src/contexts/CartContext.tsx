@@ -383,9 +383,23 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         creditDueDate: paymentMethod === 'fiado' ? creditDueDate : null,
         creditStatus: paymentMethod === 'fiado' ? (isOperatorCheckout ? 'approved' : 'pending_approval') : 'none',
         nif,
-        assignedControllerId: posData?.sellerId || (user.role === 'controller' ? user.id : null),
-        assignedControllerName: posData?.sellerName || (user.role === 'controller' ? user.name : null),
-        controllerName: posData?.sellerName || undefined,
+        assignedControllerId:
+          posData?.sellerId ||
+          (user.role === 'controller' ? user.id : null) ||
+          (client as any)?.assignedControllerId ||
+          (client as any)?.controllerId ||
+          null,
+        assignedControllerName:
+          posData?.sellerName ||
+          (user.role === 'controller' ? user.name : null) ||
+          (client as any)?.assignedControllerName ||
+          (client as any)?.controllerName ||
+          undefined,
+        controllerName:
+          posData?.sellerName ||
+          (client as any)?.assignedControllerName ||
+          (client as any)?.controllerName ||
+          undefined,
         subtotalAmount,
         discountAmount,
         deliveryFee,

@@ -1,6 +1,7 @@
+import { groupOrdersByDate } from '../utils/orderGroups';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChefHat, Plus, Search, Star } from 'lucide-react';
+import { ChefHat, Plus, Search, Star, ChevronDown, ChevronRight } from 'lucide-react';
 import { OpenPaymentsView } from '../components/OpenPaymentsView';
 import { OrderCard } from '../components/OrderCard';
 import { subscribeFrequentCustomersDocs, type FrequentCustomer } from '../utils/frequentCustomers';
@@ -39,6 +40,7 @@ export const OrdersPage: React.FC = () => {
   const { showToast, triggerHaptic } = useToast();
 
   const [orders, setOrders] = useState<MarmitaOrder[]>([]);
+  const [onlyMine, setOnlyMine] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'todos' | OrderStatus>('todos');
   const [searchText, setSearchText] = useState('');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
@@ -88,6 +90,12 @@ export const OrdersPage: React.FC = () => {
   const filteredOrders = useMemo(() => {
     const q = searchText.trim().toLowerCase();
     return orders.filter((ord) => {
+      if (onlyMine && user) {
+        const isMine =
+          ord.clientId === user.id ||
+          (ord as any).userId === user.id;
+        if (!isMine) return false;
+      }
       if (statusFilter !== 'todos' && ord.status !== statusFilter) return false;
       if (!q) return true;
       return (
@@ -96,7 +104,7 @@ export const OrdersPage: React.FC = () => {
         (ord.controllerName || '').toLowerCase().includes(q)
       );
     });
-  }, [orders, statusFilter, searchText]);
+  }, [orders, onlyMine, statusFilter, searchText]);
 
   // KDS Summary (Cozinha) for Controller / Admin
   const kdsSummary = useMemo(() => {
@@ -215,6 +223,20 @@ export const OrdersPage: React.FC = () => {
     }
   };
 
+
+  const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
+  const groupedOrders = useMemo(() => groupOrdersByDate(filteredOrders, 'createdAt'), [filteredOrders]);
+
+  const isGroupOpen = (dateKey: string, hasOpenAction: boolean) => {
+    if (expandedDates[dateKey] !== undefined) return expandedDates[dateKey];
+    const today = new Date().toISOString().slice(0, 10);
+    return dateKey === today || hasOpenAction;
+  };
+
+  const toggleGroup = (dateKey: string, current: boolean) => {
+    setExpandedDates((prev) => ({ ...prev, [dateKey]: !current }));
+  };
+
   return (
     <>
       {receiptOrder && <OrderReceiptModal order={receiptOrder} onClose={() => setReceiptOrder(null)} onEditOrder={(ord) => setEditingOrder(ord)} />}
@@ -328,6 +350,18 @@ export const OrdersPage: React.FC = () => {
               </button>
             );
           })}
+        
+          <button
+            type="button"
+            onClick={() => setOnlyMine((prev) => !prev)}
+            className={
+              onlyMine
+                ? 'px-3 py-1.5 rounded-full text-xs font-medium bg-slate-900 text-white'
+                : 'px-3 py-1.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700'
+            }
+          >
+            Feitos por mim ({orders.filter((o: any) => user && (o.clientId === user.id || o.userId === user.id)).length})
+          </button>
         </div>
 
         {/* Lista de Pedidos */}
@@ -336,8 +370,40 @@ export const OrdersPage: React.FC = () => {
             Nenhum pedido encontrado para este filtro.
           </div>
         ) : (
-          filteredOrders.map((order) => (
-            <OrderCard
+          groupedOrders.map((group) => {
+            const hasOpenAction = group.pendingCount > 0 || group.openCreditAmount > 0;
+            const open = isGroupOpen(group.dateKey, hasOpenAction);
+            return (
+              <section key={group.dateKey} className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => toggleGroup(group.dateKey, open)}
+                  className="w-full sticky top-0 z-10 flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-slate-100/95 dark:bg-slate-800/95 backdrop-blur border border-slate-200 dark:border-slate-700 text-left"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                    <span className="font-extrabold text-xs uppercase tracking-wide text-slate-800 dark:text-white truncate">
+                      {group.label}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-white dark:bg-slate-900 text-[10px] font-bold text-slate-600 dark:text-slate-300">
+                      {group.orders.length}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 text-[11px] font-bold">
+                    {group.openCreditAmount > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                        Fiado: {formatEur(group.openCreditAmount)}
+                      </span>
+                    )}
+                    <span className="text-slate-700 dark:text-slate-200">
+                      {formatEur(group.totalAmount)}
+                    </span>
+                  </div>
+                </button>
+                {open && (
+                  <div className="space-y-3">
+                    {group.orders.map((order) => (
+                      <OrderCard
               key={order.id}
               order={order}
               currentUser={user}
@@ -366,8 +432,13 @@ export const OrdersPage: React.FC = () => {
               onCustomerAddedToFrequent={(cust) => {
                 setFrequentCustomers((prev) => [cust, ...prev.filter((c) => c.id !== cust.id)]);
               }}
-            />
-          ))
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })
         )}
           </>
         )}

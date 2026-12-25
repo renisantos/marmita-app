@@ -47,6 +47,7 @@ export interface OrderCardProps {
   onReassign?: (order: MarmitaOrder) => void;
   onReview?: (order: MarmitaOrder) => void;
   onRepeat?: (order: MarmitaOrder) => void;
+  isOwnOrder?: boolean;
   onChangeStatus?: (order: MarmitaOrder, nextStatus: OrderStatus, paymentConfirmed?: boolean) => Promise<void>;
   onApproveCredit?: (order: MarmitaOrder) => Promise<void>;
   onSettlePayment?: (order: MarmitaOrder) => Promise<void>;
@@ -69,6 +70,7 @@ export const OrderCard: React.FC<OrderCardProps> = ({
   onReassign,
   onReview,
   onRepeat,
+  isOwnOrder = false,
   onChangeStatus,
   onApproveCredit,
   onSettlePayment,
@@ -163,12 +165,12 @@ export const OrderCard: React.FC<OrderCardProps> = ({
           </div>
           <p className="mt-1 text-xs font-semibold text-slate-700 dark:text-slate-300 truncate">
             Cliente: {order.clientName}
-            {!isClient && order.controllerName && (
-              <span className="font-normal text-slate-500 dark:text-slate-400">
-                {" "}
-                • Vendedor: {order.controllerName}
-              </span>
-            )}
+            {(order.assignedControllerName || order.controllerName) && (
+                <span className="font-normal text-slate-500 dark:text-slate-400">
+                  {" "}
+                  • {isClient ? "Acompanhamento" : "Vendedor"}: {order.assignedControllerName || order.controllerName}
+                </span>
+              )}
           </p>
           <p className="tabular-nums text-[11px] text-slate-400 dark:text-slate-500">
             {formatDateTimePt(order.createdAt)}
@@ -300,7 +302,16 @@ export const OrderCard: React.FC<OrderCardProps> = ({
       )}
 
       {/* Commission */}
-      {!isClient && order.commissionAmount > 0 && (
+      {(() => {
+        const effectiveUser = currentUser;
+        const isAdminOrSuper =
+          effectiveUser?.role === "admin" || effectiveUser?.role === "super_admin";
+        const isAssignedController =
+          Boolean(effectiveUser?.id) &&
+          (order.controllerId === effectiveUser?.id ||
+            order.assignedControllerId === effectiveUser?.id);
+        return !isClient && (isAdminOrSuper || isAssignedController) && order.commissionAmount > 0;
+      })() && (
         <div className="mt-2.5 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
           <span>Comissão ({order.controllerCommissionRate}%)</span>
           <span className="tabular-nums font-bold text-emerald-700 dark:text-emerald-500">
@@ -412,7 +423,11 @@ export const OrderCard: React.FC<OrderCardProps> = ({
                 <ShieldCheck size={12} /> Aprovar Crédito
               </button>
             )}
-          {!isOrderSettled(order) && onSettlePayment && (
+          {!isOrderSettled(order) && onSettlePayment && !(
+            currentUser?.role === 'controller' &&
+            Boolean(currentUser?.id) &&
+            (order.clientId === currentUser?.id || (order as any).userId === currentUser?.id)
+          ) && (
             <button
               type="button"
               disabled={isUpdating}
@@ -437,7 +452,7 @@ export const OrderCard: React.FC<OrderCardProps> = ({
       )}
 
       {/* Post-Sale Actions (Clients) */}
-      {isClient && order.status === "entregue" && (
+      {(isClient || isOwnOrder) && order.status === "entregue" && (
         <div className="mt-3 grid grid-cols-2 gap-2">
           {onRepeat && (
             <button

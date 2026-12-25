@@ -13,7 +13,7 @@ interface AppHeaderProps {
 }
 
 export const AppHeader: React.FC<AppHeaderProps> = ({ title, subtitle, rightSlot }) => {
-  const { user, signOut, isSuperAdmin, isAdmin } = useAuth();
+  const { user, signOut } = useAuth();
   const { isDark, setTheme } = useTheme();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
@@ -74,7 +74,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ title, subtitle, rightSlot
                   <LogOut className="h-4 w-4" />
                 </button>
 
-                {(isSuperAdmin || isAdmin) && (
+                {user && (
                   <button
                     type="button"
                     onClick={() => setIsSettingsOpen(true)}

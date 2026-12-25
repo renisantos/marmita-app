@@ -89,51 +89,72 @@ export function normalizeCanonicalAddress(address?: string | null): string {
 export function areSameCustomer(
   a: {
     phone?: string | null;
+    customerPhone?: string | null;
+    clientPhone?: string | null;
     clientId?: string | null;
+    accessKey?: string | null;
+    customerAccessKey?: string | null;
     name?: string | null;
+    customerName?: string | null;
     address?: string | null;
     lastAddress?: string | null;
   },
   b: {
     phone?: string | null;
+    customerPhone?: string | null;
+    clientPhone?: string | null;
     clientId?: string | null;
+    accessKey?: string | null;
+    customerAccessKey?: string | null;
     name?: string | null;
+    customerName?: string | null;
     address?: string | null;
     lastAddress?: string | null;
   }
 ): boolean {
-  const phoneA = normalizeCustomerPhone(a.phone);
-  const phoneB = normalizeCustomerPhone(b.phone);
+  const normDigits = (raw?: string | null) => {
+    const digits = normalizeCustomerPhone(raw);
+    if (digits.startsWith('00351') && digits.length > 11) return digits.slice(5);
+    if (digits.startsWith('351') && digits.length > 9) return digits.slice(3);
+    return digits;
+  };
 
-  // 1. Se ambos têm telefone, unifica se forem iguais
-  if (phoneA && phoneB) {
-    return phoneA === phoneB;
+  const phoneA = normDigits(a.phone || a.customerPhone || a.clientPhone);
+  const phoneB = normDigits(b.phone || b.customerPhone || b.clientPhone);
+
+  // 1. Telefone normalizado coincidente
+  if (phoneA && phoneB && phoneA === phoneB) {
+    return true;
   }
 
-  // Se ambos têm telefones diferentes e não-vazios, não são o mesmo cliente
-  if (phoneA && phoneB && phoneA !== phoneB) {
-    return false;
+  // 2. Chave de acesso coincidente
+  const keyA = String(a.accessKey || a.customerAccessKey || '').trim().toUpperCase();
+  const keyB = String(b.accessKey || b.customerAccessKey || '').trim().toUpperCase();
+  if (keyA && keyB && keyA === keyB) {
+    return true;
   }
 
+  // 3. clientId real coincidente
   const cidA = String(a.clientId || '').trim();
   const cidB = String(b.clientId || '').trim();
   const hasRealCidA = Boolean(cidA) && !cidA.startsWith('manual_') && !cidA.startsWith('pos_');
   const hasRealCidB = Boolean(cidB) && !cidB.startsWith('manual_') && !cidB.startsWith('pos_');
-
-  // 2. Se ambos têm clientId de conta real no sistema e coincidem
   if (hasRealCidA && hasRealCidB && cidA === cidB) {
     return true;
   }
 
-  const nameA = canonicalCustomerName(a.name);
-  const nameB = canonicalCustomerName(b.name);
+  // Se ambos têm telefones diferentes e não-vazios, não unifica
+  if (phoneA && phoneB && phoneA !== phoneB) {
+    return false;
+  }
 
-  // 3. Se os nomes canónicos coincidem
+  const nameA = canonicalCustomerName(a.name || a.customerName);
+  const nameB = canonicalCustomerName(b.name || b.customerName);
+
+  // 4. Nome canónico + morada compatível (ou sem morada)
   if (nameA && nameB && nameA === nameB) {
     const addrA = normalizeCanonicalAddress(a.address || a.lastAddress);
     const addrB = normalizeCanonicalAddress(b.address || b.lastAddress);
-
-    // Se nenhuma morada foi indicada, ou se uma morada está vazia, ou se coincidem
     if (!addrA || !addrB || addrA === addrB || addrA.includes(addrB) || addrB.includes(addrA)) {
       return true;
     }
